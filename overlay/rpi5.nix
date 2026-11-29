@@ -6,7 +6,8 @@
     # inherited from nixpkgs' newer expression; track the latest Raspberry Pi
     # release until its package expression is compatible.
     # https://github.com/raspberrypi/libcamera/releases/tag/v0.8.0+rpt20261104
-    # Drop this version override once nixos-raspberrypi supplies a compatible fork.
+    # Drop this version override once nixos-raspberrypi supplies a compatible fork:
+    # https://github.com/nvmd/nixos-raspberrypi/blob/develop/overlays/pkgs.nix
     libcamera_rpi = prev.libcamera_rpi.overrideAttrs (old: rec {
       version = "0.8.0+rpt20261104";
       src = final.fetchFromGitHub {
@@ -20,28 +21,22 @@
       };
     });
 
-    # PipeWire 1.6.11 uses upstream's renamed CameraLocation enum values, but
-    # the Raspberry Pi libcamera fork still exposes LocationFront/Back/External.
-    # Keep camera support and adapt only the Pi build to the fork's API:
+    # Keep PipeWire camera support. nixpkgs patches PipeWire 1.6.11 to use
+    # LocationFront/Back/External, matching the fork. PipeWire 1.6.12 selects
+    # the enum names by libcamera version.
     # https://github.com/raspberrypi/libcamera/blob/v0.8.0+rpt20261104/src/libcamera/property_ids_core.yaml
-    # Drop this once the fork adopts the CameraLocation names.
-    pipewire = prev.pipewire.overrideAttrs (old: {
-      postPatch = (old.postPatch or "") + ''
-        substituteInPlace spa/plugins/libcamera/libcamera-device.cpp \
-          --replace-fail 'properties::CameraLocationFront' 'properties::LocationFront' \
-          --replace-fail 'properties::CameraLocationBack' 'properties::LocationBack' \
-          --replace-fail 'properties::CameraLocationExternal' 'properties::LocationExternal'
-      '';
-    });
+    # https://github.com/NixOS/nixpkgs/blob/78cc855faf4382e44b781c23bf9f456b924ef0e2/pkgs/by-name/pi/pipewire/libcamera-0.8-compat.patch
+    # https://gitlab.freedesktop.org/pipewire/pipewire/-/blob/1.6.12/spa/plugins/libcamera/libcamera-device.cpp
 
     # nixos-raspberrypi still pins the 8.0.1 RPi fork. Its latest 8.1.x branch
-    # is 8.1.2 (nixpkgs has moved to 8.1.3); track it for the upstream SVT-AV1
-    # 4.x compatibility fix while preserving the RPi V4L2 changes.
+    # is 8.1.2 (nixpkgs ffmpeg_8 is 8.1.3); stay on major version 8 to match
+    # ffmpeg_8-rpi and get the SVT-AV1 4.x fix without losing the RPi V4L2 changes.
     # Recheck available branches and revision here on the next update:
     # https://github.com/jc-kynesim/rpi-ffmpeg/branches/all
     # https://github.com/jc-kynesim/rpi-ffmpeg/tree/test/8.1.2/main
     # https://github.com/jc-kynesim/rpi-ffmpeg/commit/f60aae17021abae85b1ba9759e8b2da33f723902
-    # Drop this source override once nixos-raspberrypi updates ffmpeg_8-rpi.
+    # Drop this source override once nixos-raspberrypi updates ffmpeg_8-rpi:
+    # https://github.com/nvmd/nixos-raspberrypi/blob/develop/pkgs/ffmpeg_8-rpi.nix
     ffmpeg_8-headless = prev.ffmpeg_8-headless.overrideAttrs (old: rec {
       version = "8.1.2";
       src = final.fetchFromGitHub {

@@ -1,0 +1,20 @@
+diff --git a/tests/unit/hardware/test_device_matcher_udev.py b/tests/unit/hardware/test_device_matcher_udev.py
+index 7ebdff6..08a361f 100644
+--- a/tests/unit/hardware/test_device_matcher_udev.py
++++ b/tests/unit/hardware/test_device_matcher_udev.py
+@@ -12 +12,2 @@ class DeviceMatcherUdevTestCase(unittest.TestCase):
+-	def test_simple_search(self):
++	@unittest.skip("requires host TTY devices")
++	def test_simple_search(self):
+@@ -28 +29,2 @@ class DeviceMatcherUdevTestCase(unittest.TestCase):
+-	def test_regex_search(self):
++	@unittest.skip("requires host TTY devices")
++	def test_regex_search(self):
+diff --git a/tests/unit/hardware/test_inventory.py b/tests/unit/hardware/test_inventory.py
+index 8490922..3e94434 100644
+--- a/tests/unit/hardware/test_inventory.py
++++ b/tests/unit/hardware/test_inventory.py
+@@ -20 +20,2 @@ class InventoryTestCase(unittest.TestCase):
+-	def test_get_device(self):
++	@unittest.skip("requires host TTY devices")
++	def test_get_device(self):

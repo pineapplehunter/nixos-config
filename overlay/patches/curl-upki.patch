@@ -1,5 +1,5 @@
 diff --git a/configure.ac b/configure.ac
-index 4c4fac2..c83c03f 100644
+index 49886c5..6a71f3b 100644
 --- a/configure.ac
 +++ b/configure.ac
 @@ -174,6 +174,7 @@ dnl initialize all the info variables
@@ -142,7 +142,7 @@ index 4c4fac2..c83c03f 100644
    IPv6:             ${curl_ipv6_msg}
    Unix sockets:     ${curl_unix_sockets_msg}
 diff --git a/lib/vtls/openssl.c b/lib/vtls/openssl.c
-index dedd8f3..9b17688 100644
+index 7bb7a8c..8c941fc 100644
 --- a/lib/vtls/openssl.c
 +++ b/lib/vtls/openssl.c
 @@ -56,6 +56,10 @@
@@ -161,9 +161,9 @@ index dedd8f3..9b17688 100644
  #endif
 
 +#if defined(HAVE_UPKI)
-+  SSL_verify_cb verify_callback = upki_openssl_verify_callback;
++  const SSL_verify_cb verify_callback = upki_openssl_verify_callback;
 +#else
-+  SSL_verify_cb verify_callback = NULL;
++  const SSL_verify_cb verify_callback = NULL;
 +#endif
 +
    /* OpenSSL always tries to verify the peer. By setting the failure mode

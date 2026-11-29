@@ -8,13 +8,19 @@
     # Track the dependency declarations in nixpkgs:
     # https://github.com/NixOS/nixpkgs/blob/nixos-unstable/pkgs/by-name/sn/snapper-gui/package.nix
     # pkg_resources was removed from setuptools; use stdlib resource lookup so
-    # setuptools is needed only at build time. Remove this overlay when upstream
-    # fixes resource lookup and avoids development-output propagation.
+    # setuptools is needed only at build time. Remove this overlay when the
+    # packaged source fixes resource lookup and file comparison and nixpkgs
+    # avoids development-output propagation while preserving the runtime wrapper.
+    # Track the file comparison fix: https://github.com/ricardomv/snapper-gui/pull/59
     snapper-gui = prev.snapper-gui.overrideAttrs (old: {
       postPatch = (old.postPatch or "") + ''
         substituteInPlace snappergui/{application,changesWindow,createConfig,createSnapshot,deleteDialog,mainWindow,propertiesDialog,snapshotsView}.py \
           --replace-fail 'import pkg_resources' 'import importlib.resources as resources' \
           --replace-fail 'pkg_resources.resource_filename("snappergui",' 'str(resources.files("snappergui") /'
+
+        # Python 3.11 removed 'U'; text reads still normalize newlines by default.
+        substituteInPlace snappergui/changesWindow.py \
+          --replace-fail "open(path, 'U')" 'open(path)'
       '';
       buildInputs = (old.buildInputs or [ ]) ++ [
         final.gtk3
