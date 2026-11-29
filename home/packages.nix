@@ -35,7 +35,6 @@
           git-extras
           hl-log-viewer
           niks3-wrapped
-          nix-init
           nix-update
           nixfmt
           nixpkgs-fmt

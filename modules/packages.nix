@@ -44,13 +44,13 @@
           nix-tree
           nixfmt
           npins
-          omnix
           openssl
           papers
           pciutils
           reptyr
           ripgrep
           snapper-gui
+          tack
           tree
           unzipNLS
           usbutils
