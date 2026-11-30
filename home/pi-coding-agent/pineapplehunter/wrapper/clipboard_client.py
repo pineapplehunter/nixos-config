@@ -36,9 +36,10 @@ async def copy(data):
 
 
 def main() -> int:
-    if len(sys.argv) != 1:
+    # Pi 1.6.1 explicitly requests text/plain. MIME stays fixed on the host.
+    if sys.argv[1:] not in ([], ["-t", "text/plain"]):
         print(
-            "wl-copy: options are not supported by the Pi clipboard broker",
+            "wl-copy: only -t text/plain is supported by the Pi broker",
             file=sys.stderr,
         )
         return 2

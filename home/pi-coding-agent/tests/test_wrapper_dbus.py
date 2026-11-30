@@ -163,15 +163,20 @@ class Roundtrip(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(client.copy(b"ok"), 1)
 
     async def test_clipboard_cli(self):
-        process = await asyncio.create_subprocess_exec(
-            sys.executable,
-            str(WRAPPER / "clipboard_client.py"),
-            stdin=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        _, stderr = await asyncio.wait_for(process.communicate(b"CLI"), 5)
-        self.assertEqual((process.returncode, stderr), (0, b""))
-        self.assertEqual(self.content_path.read_bytes(), b"CLI")
+        for args in ((), ("-t", "text/plain")):
+            with self.subTest(args=args):
+                process = await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    str(WRAPPER / "clipboard_client.py"),
+                    *args,
+                    stdin=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                _, stderr = await asyncio.wait_for(
+                    process.communicate(b"CLI"), 5
+                )
+                self.assertEqual((process.returncode, stderr), (0, b""))
+                self.assertEqual(self.content_path.read_bytes(), b"CLI")
 
     async def test_clipboard_cli_timeout(self):
         def swallow_copy(message):
