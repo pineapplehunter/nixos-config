@@ -309,7 +309,8 @@ The configured SSH public signing key (`programs.git.signing.key`, set to
 `${config.home.homeDirectory}/.ssh/id_ed25519.pub`) is passed as an absolute path
 to the host signer and must have its private half loaded in the host SSH agent.
 The user service needs the host's `SSH_AUTH_SOCK` in its systemd environment.
-If your desktop does not import it automatically, run on the host:
+`beast` defaults to the systemd-managed GnuPG SSH agent for user services.
+If systemd isn't using the agent that holds your key, run on the host:
 
 ```sh
 systemctl --user import-environment SSH_AUTH_SOCK
@@ -358,9 +359,26 @@ accept the displayed defaults. Alternatively, set
 
 The default origin is `https://pi-agent.s.ihavenojob.work`. To use another
 gateway add an `origin` field. Upgrade the gateway before the broker. Replace
-the old `host_id` setting with the exact enabled enrollment name. In the shell
-with the loaded key, run `systemctl --user import-environment SSH_AUTH_SOCK`
-and restart `pi-remote-ticket.service`. Repeat after an agent socket change.
+the old `host_id` setting with the exact enabled enrollment name. Verify that
+systemd can see the enrolled key on the host:
+
+```sh
+systemd-run --user --quiet --pipe --wait --collect -- ssh-add -l -E sha256
+```
+
+On `beast`, the lingering user manager starts the GnuPG SSH socket at boot;
+no login or shell import is needed. If the enrolled key is missing, add it
+once to that agent (substitute the enrolled key's private key path):
+
+```sh
+SSH_AUTH_SOCK="$(gpgconf --list-dirs agent-ssh-socket)" ssh-add ~/.ssh/id_ed25519
+```
+
+A forwarded agent is not available at boot. A key that requires a passphrase
+may still need to be unlocked for the first signature after reboot.
+On hosts using a different agent, run
+`systemctl --user import-environment SSH_AUTH_SOCK` from the shell that sees
+it and restart `pi-remote-ticket.service` after a socket change.
 The broker matches the gateway's enrolled fingerprint against local identities
 and uses SSHSIG without opening any host private key file.
 

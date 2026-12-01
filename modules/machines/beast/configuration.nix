@@ -209,6 +209,9 @@ in
 
       home-manager.users = {
         shogo = {
+          # D-Bus-activated Pi brokers do not source the login shell's SSH_AUTH_SOCK.
+          systemd.user.sessionVariables.SSH_AUTH_SOCK = "$XDG_RUNTIME_DIR/gnupg/S.gpg-agent.ssh";
+
           imports = [
             home-mods.nixos-common
             home-mods.shogo
