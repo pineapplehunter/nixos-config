@@ -243,8 +243,7 @@ baseline.json、current.json、changes.diff、archive/ は変更しないでく�
 """
     # The wrapped Pi command uses the canonical user profile.
     codex_extension = (
-        Path.home() / ".pi/agent/npm/node_modules/pi-customizations"
-        / "extensions/codex-host/index.ts"
+        Path.home() / ".pi/agent/pi-update/checkout/extensions/codex-host/index.ts"
     )
     if not codex_extension.is_file():
         raise FileNotFoundError("Run pi-update to install the codex-host extension")

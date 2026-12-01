@@ -52,7 +52,7 @@ resuming you. Do not invoke or create other subagents.
 
 
 def extension_path(agent_source, name):
-    extensions = agent_source / "npm/node_modules/pi-customizations/extensions"
+    extensions = agent_source / "pi-update/checkout/extensions"
     return extensions / name / "index.ts"
 
 

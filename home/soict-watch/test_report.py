@@ -24,7 +24,7 @@ class ReportLimitsTest(unittest.TestCase):
             report = {"recipient": "admin", "reason": "見出しの単数形への修正のみのため投稿不要です。https://soict.org/"}
             home = Path(directory) / "home"
             codex = home / (
-                ".pi/agent/npm/node_modules/pi-customizations/extensions/codex-host/index.ts"
+                ".pi/agent/pi-update/checkout/extensions/codex-host/index.ts"
             )
             codex.parent.mkdir(parents=True)
             codex.touch()

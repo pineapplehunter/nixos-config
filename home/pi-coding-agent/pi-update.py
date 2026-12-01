@@ -10,16 +10,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.parse import unquote, urlsplit
 
 
 DEFAULT_REPOSITORY = "https://github.com/pineapplehunter/pi-customizations"
 PACKAGE = "pi-customizations"
-FILES = (
-    "package.json", "package-lock.json", "settings.json", "AGENTS.md",
-    "README.md", "LICENSE",
-    "NOTICE", "CREDITS.md", "upstream.json",
+CHECKOUT_SOURCE = "./pi-update/checkout"
+NPM_FLAGS = (
+    "--legacy-peer-deps", "--ignore-scripts", "--no-audit", "--no-fund",
 )
-DIRECTORIES = ("extensions", "skills", "references", "prompts", "themes")
 
 
 def read_json(path: Path, default=None):
@@ -100,21 +99,63 @@ def reconcile(
     return {**settings, "packages": retained}, owned
 
 
-def pack(checkout: Path, archive_dir: Path) -> Path:
-    with tempfile.TemporaryDirectory(prefix=".pack-", dir=archive_dir) as temp:
-        staged = Path(temp)
-        for name in FILES:
-            if (checkout / name).is_file():
-                shutil.copy2(checkout / name, staged / name)
-        for name in DIRECTORIES:
-            if (checkout / name).is_dir():
-                shutil.copytree(checkout / name, staged / name)
-        packed = subprocess.run(
-            ["npm", "pack", "--json", "--ignore-scripts",
-             "--pack-destination", str(archive_dir)],
-            cwd=staged, check=True, text=True, stdout=subprocess.PIPE,
+def local_path(value: str, base: Path) -> Path:
+    return Path(os.path.abspath(base / Path(value).expanduser()))
+
+
+def managed_archive(value: str, archives: Path, npm_root: Path) -> bool:
+    if not value.startswith("file:"):
+        return False
+    url = urlsplit(value)
+    path = local_path(unquote(url.path), npm_root)
+    return (
+        not url.netloc and path.parent.parent == archives
+        and path.parent.name.startswith("build-")
+        and path.name.startswith(f"{PACKAGE}-") and path.suffix == ".tgz"
+    )
+
+
+def register_checkout(settings: dict, root: Path, legacy: Path) -> None:
+    agent = root.parent
+    archive_prefix = f"npm:{PACKAGE}@"
+    archives = root / "archives"
+    registered = any(
+        local_path(source(entry), agent) == agent / CHECKOUT_SOURCE
+        for entry in settings["packages"]
+    )
+    packages = []
+    for entry in settings["packages"]:
+        value = source(entry)
+        if local_path(value, agent) == legacy / "package":
+            continue
+        if value.startswith(archive_prefix) and managed_archive(
+            value.removeprefix(archive_prefix), archives, agent / "npm",
+        ):
+            if not registered:
+                packages.append(
+                    {**entry, "source": CHECKOUT_SOURCE}
+                    if isinstance(entry, dict) else CHECKOUT_SOURCE
+                )
+                registered = True
+        else:
+            packages.append(entry)
+    if not registered:
+        packages.append(CHECKOUT_SOURCE)
+    settings["packages"] = packages
+
+
+def uninstall_archive(root: Path) -> None:
+    npm_root = root.parent / "npm"
+    manifest = read_json(npm_root / "package.json", {})
+    version = manifest.get("dependencies", {}).get(PACKAGE, "")
+    if managed_archive(version, root / "archives", npm_root):
+        if npm_root.is_symlink():
+            raise ValueError(f"unexpected npm directory symlink: {npm_root}")
+        subprocess.run(
+            ["npm", "uninstall", PACKAGE, *NPM_FLAGS,
+             "--prefix", str(npm_root)],
+            cwd=root, check=True,
         )
-    return archive_dir / Path(json.loads(packed.stdout)[0]["filename"]).name
 
 
 def install(checkout: Path, home: Path, root: Path, pi: str) -> None:
@@ -139,51 +180,47 @@ def install(checkout: Path, home: Path, root: Path, pi: str) -> None:
     state = read_json(state_path, {})
     if not state_path.exists() and not legacy.is_symlink():
         state = read_json(legacy / "managed-packages.json", {})
-    # Validate declarations before asking Pi to install anything.
-    desired = declared["packages"]
-    previous = state.get("agent", [])
-    reconcile(read_json(settings_path, {}), desired, previous)
+    settings, state["agent"] = reconcile(
+        read_json(settings_path, {}), declared["packages"],
+        state.get("agent", []),
+    )
+    register_checkout(settings, root, legacy)
+    active = agent / CHECKOUT_SOURCE
+    if active.is_symlink() or (active.exists() and not active.is_dir()):
+        raise ValueError(f"expected a real checkout directory: {active}")
 
-    archives = root / "archives"
-    archives.mkdir(exist_ok=True, mode=0o700)
-    archive_dir = Path(tempfile.mkdtemp(prefix="build-", dir=archives))
-    environment = {**os.environ, "PI_CODING_AGENT_DIR": str(agent)}
+    subprocess.run(
+        ["npm", "ci", "--omit=dev", *NPM_FLAGS], cwd=checkout, check=True,
+    )
+    uninstall_archive(root)
+    previous = checkout.with_name("previous")
+    if active.exists():
+        active.rename(previous)
     try:
-        archive = pack(checkout, archive_dir)
-        package_source = f"npm:{PACKAGE}@{archive.as_uri()}"
-        subprocess.run(
-            [pi, "install", package_source, "--no-approve"],
-            cwd=root, env={**environment, "npm_config_ignore_scripts": "true"},
-            check=True,
-        )
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        shutil.rmtree(archive_dir)
+        checkout.rename(active)
+    except OSError:
+        if previous.exists():
+            previous.rename(active)
         raise
 
-    settings = read_json(settings_path)
-    settings["packages"] = [
-        entry for entry in settings["packages"]
-        if Path(os.path.abspath(agent / Path(source(entry)).expanduser()))
-        != legacy / "package"
-    ]
-    settings, state["agent"] = reconcile(settings, desired, previous)
     write_json(settings_path, settings)
     write_json(state_path, state)
     write_file(agent / "AGENTS.md", instructions)
     subprocess.run(
-        [pi, "update", "--extensions", "--no-approve"],
-        cwd=root, env=environment, check=True,
+        [pi, "update", "--extensions", "--no-approve"], cwd=root,
+        env={**os.environ, "PI_CODING_AGENT_DIR": str(agent)}, check=True,
     )
 
-    # Only delete old snapshots after the managed installation succeeds.
+    # Only delete old snapshots and archives after the update succeeds.
     if not legacy.is_symlink():
         for path in (legacy / "package", legacy / "previous"):
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)
-    # Pi needs the current archive for reinstalls, but not older builds.
-    for path in archives.glob("build-*"):
-        if path != archive_dir and path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
+    archives = root / "archives"
+    if not archives.is_symlink():
+        for path in archives.glob("build-*"):
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
     print("Pi packages updated. Reload or restart Pi to load new resources.")
 
 
@@ -191,7 +228,7 @@ def main() -> int:
     cli = argparse.ArgumentParser(prog="pi-update", description=__doc__)
     cli.add_argument(
         "--local", type=Path,
-        help="install a package built from this working tree instead of Git",
+        help="copy this working tree instead of cloning from Git",
     )
     cli.add_argument(
         "--repo",
@@ -210,23 +247,32 @@ def main() -> int:
     with (root / "update.lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            if args.local is not None:
-                checkout = args.local.expanduser().resolve(strict=True)
-                if any(checkout.is_relative_to(path) for path in (
-                    root.parent, home / ".pi/customizations",
-                )):
-                    raise ValueError("--local must be a source checkout")
-                install(checkout, home, root, pi)
-            else:
-                with tempfile.TemporaryDirectory(prefix="pi-custom-") as tmp:
-                    checkout = Path(tmp) / "checkout"
+            with tempfile.TemporaryDirectory(
+                prefix=".stage-", dir=root,
+            ) as tmp:
+                checkout = Path(tmp) / "checkout"
+                if args.local is not None:
+                    local = args.local.expanduser().resolve(strict=True)
+                    if root.resolve().is_relative_to(local) or any(
+                        local.is_relative_to(path.resolve()) for path in (
+                            root.parent, home / ".pi/customizations",
+                        )
+                    ):
+                        raise ValueError("--local must be a source checkout")
+                    ignored = shutil.ignore_patterns(
+                        ".git", "node_modules", ".direnv",
+                        "result", "result-*",
+                    )
+                    shutil.copytree(
+                        local, checkout, symlinks=True, ignore=ignored,
+                    )
+                else:
                     subprocess.run(
                         ["git", "clone", "--depth", "1", "--single-branch",
                          "--branch", args.branch, "--", args.repo,
-                         str(checkout)],
-                        check=True,
+                         str(checkout)], check=True,
                     )
-                    install(checkout, home, root, pi)
+                install(checkout, home, root, pi)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             print(f"pi-update: {error}", file=sys.stderr)
             print(

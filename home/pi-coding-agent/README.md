@@ -20,7 +20,7 @@ Project-specific `.pi/skills` stay in this repository.
 ## Migration / updating
 
 1. Rebuild Home Manager/NixOS once to install the updater and new runtime paths.
-2. Before launching Pi or subagents, install the managed package:
+2. Before launching Pi or subagents, update the managed checkout:
 
    ```sh
    pi-update --local /absolute/path/to/pi-customizations
@@ -32,21 +32,21 @@ Project-specific `.pi/skills` stay in this repository.
    pi-update
    ```
 
-Both modes pack the source and use `pi install` to install the tarball and its
-runtime dependencies. `--local` includes uncommitted changes and never edits
-or publishes the checkout. Without `--local`, the updater clones the configured
-Git source. After installing, it updates all configured global external packages.
-`--repo URL`/`--branch NAME` (or `PI_CUSTOMIZATIONS_REPO`/`PI_CUSTOMIZATIONS_BRANCH`)
-override the default `pineapplehunter/pi-customizations` `main` source.
+Plain `pi-update` shallow-clones the configured Git source. `--local` copies the
+working tree, including uncommitted changes, without modifying the source or
+copying its `node_modules`. `--repo URL`/`--branch NAME` (or
+`PI_CUSTOMIZATIONS_REPO`/`PI_CUSTOMIZATIONS_BRANCH`) override the default
+`pineapplehunter/pi-customizations` `main` source.
 
-Pi installs the package at `~/.pi/agent/npm/node_modules/pi-customizations`.
-The active tarball stays in `~/.pi/agent/pi-update/archives` for reinstalls.
-Successful migration removes the old snapshot entry and deletes the old current
-and previous snapshots, without touching unrelated files.
+The updater installs runtime dependencies with `npm ci` before replacing
+`~/.pi/agent/pi-update/checkout`. Pi loads that directory as a local package
+using its existing manifest. No tarball or per-resource symlinks are needed.
+Migration retires the old updater-owned npm package, archives, and snapshots
+without deleting unrelated packages or files.
 
 The launcher explicitly loads `extensions/pueue-tool/index.ts` and
-`extensions/subagent-pueue/index.ts` from the active Pi profile’s installed
-package, including with `--no-inherit-resources`. Run the updater before launching
+`extensions/subagent-pueue/index.ts` from the managed checkout, including
+with `--no-inherit-resources`. Run the updater before launching
 subagents. Host code changes still need a rebuild; resources need only an update
 and Pi reload/restart. Pi itself remains Nix-managed:
 `pi-update` invokes the unwrapped executable's `update --extensions`, not
@@ -54,9 +54,9 @@ and Pi reload/restart. Pi itself remains Nix-managed:
 
 The updater preserves unrelated preferences/packages, authentication, sessions,
 and MCP settings. It tracks owned package entries, retires the two old
-Nix-store resource packages, and installs only its own resource package. It
-updates only `~/.pi/agent`. A failed external update exits nonzero but may leave
-some packages already updated; retry after fixing the error.
+Nix-store resource packages, and refreshes configured global external packages
+after activating the checkout. A failed external update exits nonzero but may
+leave the new checkout active; retry after fixing the error.
 Home Manager activation itself performs no customization/package network update.
 
 See [Upstream sources and update notes](UPSTREAM.md) for the patched packages,
