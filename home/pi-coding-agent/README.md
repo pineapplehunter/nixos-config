@@ -102,6 +102,37 @@ Combine with `@debug-shell`, `@allow PATH` (read-only), or `@allow-rw PATH`.
 only enable it for trusted hardware/firmware work. Without it, the minimal
 sandbox `/dev` remains unchanged.
 
+### Multi-directory projects
+
+Pass a TOML file to `@project` to start Pi in a synthetic `/project` directory.
+Each top-level key names a writable bind mount:
+
+```toml
+frontend = "../frontend"
+backend = "/home/me/src/backend"
+notes = "~/notes"
+```
+
+```sh
+pi @project ~/projects/my-app.toml
+pi @project ~/projects/my-app.toml --continue
+```
+
+Pi sees `/project/frontend`, `/project/backend`, and `/project/notes`.
+Relative paths are resolved from the TOML file's directory. Only the listed
+directories are mounted under `/project`: the wrapper does not mount the
+TOML file itself, its parent, or your working directory automatically. The file
+is visible if it lives inside a listed directory. Mount sources need not be
+Git checkouts; Git metadata outside a listed directory is not mounted
+automatically. Mount names must be single path components; `.`, `..`, and
+`.pi` are reserved. `@project` and `@cwd` cannot be combined.
+
+Sessions are stored under `~/.pi/agent/project-sessions/<hash>`, where the hash
+comes from the TOML file's resolved absolute path, not its contents. Reopening
+the same file keeps its history even if you edit the mounts. Moving or renaming
+the file selects a new history. Use `--continue` or `--resume` after the TOML
+argument to open a saved session for that project.
+
 ## Nix daemon access
 
 Home Manager enables `pi-nix-daemon.socket` in the user manager's

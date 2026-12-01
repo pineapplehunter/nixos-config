@@ -42,6 +42,28 @@ def project_root() -> Path:
     fail("No .git found in the current directory or its parents; use pi @cwd")
 
 
+def load_project(path: Path) -> tuple[Path, dict[str, Path]]:
+    path = path.expanduser().resolve(strict=True)
+    if not path.is_file():
+        raise ValueError(f"{path} is not a file")
+    with path.open("rb") as stream:
+        entries = tomllib.load(stream)
+    if not entries:
+        raise ValueError(f"{path} does not list any directories")
+    directories = {}
+    for name, value in entries.items():
+        # Pi's project trust is keyed by cwd, which is shared across manifests.
+        if name in {"", ".", "..", ".pi"} or "/" in name or "\0" in name:
+            raise ValueError(f"invalid mount name: {name!r}")
+        if not isinstance(value, str) or not value:
+            raise ValueError(f"{name!r} must be a directory path string")
+        directory = (path.parent / Path(value).expanduser()).resolve()
+        if not directory.is_dir():
+            raise ValueError(f"{directory} is not a directory")
+        directories[name] = directory
+    return path, directories
+
+
 def git_metadata_dir(root: Path) -> Path | None:
     marker = root / ".git"
     if not marker.is_file():
@@ -58,7 +80,9 @@ def git_metadata_dir(root: Path) -> Path | None:
         (git_dir / common_file.read_text().strip()).resolve()
         if common_file.is_file() else git_dir
     )
-    if not (git_dir / "HEAD").is_file() or not (common_dir / "objects").is_dir():
+    if not (
+        (git_dir / "HEAD").is_file() and (common_dir / "objects").is_dir()
+    ):
         raise RuntimeError(f"Invalid Git directory for {marker}")
     return common_dir
 
@@ -213,9 +237,10 @@ def protect_ticket_config(bwrap: list[str | list[str]], home: Path) -> None:
 
 def parse_wrapper_args(
     arguments: list[str], bwrap: list[str | list[str]]
-) -> tuple[bool, bool, list[str]]:
+) -> tuple[bool, bool, Path | None, list[str]]:
     debug = False
     use_cwd = False
+    project_file = None
     index = 0
     while index < len(arguments) and arguments[index].startswith("@"):
         argument = arguments[index]
@@ -228,6 +253,13 @@ def parse_wrapper_args(
         elif argument == "@cwd":
             use_cwd = True
             index += 1
+        elif argument == "@project":
+            if index + 1 >= len(arguments):
+                fail("@project requires a TOML file")
+            if project_file is not None:
+                fail("@project can only be used once")
+            project_file = Path(arguments[index + 1])
+            index += 2
         elif argument == "@dev":
             bwrap.extend([
                 ["--dev-bind", "/dev", "/dev"],
@@ -243,7 +275,9 @@ def parse_wrapper_args(
             index += 2
         else:
             fail(f"error while processing wrapping argument {argument}")
-    return debug, use_cwd, arguments[index:]
+    if use_cwd and project_file is not None:
+        fail("@cwd and @project cannot be combined")
+    return debug, use_cwd, project_file, arguments[index:]
 
 
 def main() -> int:
@@ -270,13 +304,35 @@ def main() -> int:
             "run 'systemctl --user start pi-nix-daemon.socket' on the host"
         )
     extra_binds: list[str | list[str]] = []
-    debug, use_cwd, arguments = parse_wrapper_args(sys.argv[1:], extra_binds)
-    root = Path.cwd() if use_cwd else project_root()
+    debug, use_cwd, project_file, arguments = parse_wrapper_args(
+        sys.argv[1:], extra_binds
+    )
+    agent_dir = home / ".pi/agent"
+    session_dir = agent_dir / "sessions"
+    cwd = Path.cwd()
+    root = None
+    workspace: list[str | list[str]] = []
+    if project_file is None:
+        root = cwd if use_cwd else project_root()
+        add_bind(workspace, "--bind", root, root)
+        # Preserve the former shell wrapper's newline-terminated hash input.
+        tmp_key = hashlib.sha256(f"{root}\n".encode()).hexdigest()
+    else:
+        try:
+            project_file, directories = load_project(project_file)
+        except (OSError, ValueError, RuntimeError) as error:
+            fail(f"@project: {error}")
+        cwd = Path("/project")
+        workspace.extend([["--dir", str(cwd)], ["--chdir", str(cwd)]])
+        for name, directory in directories.items():
+            add_bind(workspace, "--bind", directory, cwd / name)
+        digest = hashlib.sha256(os.fsencode(project_file)).hexdigest()
+        session_dir = agent_dir / "project-sessions" / digest
+        tmp_key = f"project-{digest}"
+
     has_wayland_clipboard = bool(os.environ.get("WAYLAND_DISPLAY"))
     (home / ".pi").mkdir(parents=True, exist_ok=True)
     (home / ".cache/nix").mkdir(parents=True, exist_ok=True)
-
-    agent_dir = home / ".pi/agent"
 
     instance_id = "pi-" + secrets.token_hex(16)
     instance_dir = runtime / ".flatpak" / instance_id
@@ -446,7 +502,7 @@ def main() -> int:
             ["--tmpfs", "/var"],
             ["--bind", str(home / ".pi"), str(home / ".pi")],
             ["--bind", str(home / ".cache/nix"), str(home / ".cache/nix")],
-            ["--bind", str(root), str(root)],
+            *workspace,
             "--clearenv",
         ]
         codex_host = os.environ.get("PI_CODEX_HOST_ENABLED") == "1"
@@ -476,11 +532,11 @@ def main() -> int:
         environment = {
             "LANG": "C",
             "HOME": str(home),
-            "PWD": str(Path.cwd()),
+            "PWD": str(cwd),
             "XDG_RUNTIME_DIR": str(runtime),
             "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus",
             "PI_CODING_AGENT_DIR": str(agent_dir),
-            "PI_CODING_AGENT_SESSION_DIR": str(agent_dir / "sessions"),
+            "PI_CODING_AGENT_SESSION_DIR": str(session_dir),
             "GIT_CONFIG_GLOBAL": os.environ["PI_GIT_CONFIG"],
             "GIT_CONFIG_NOSYSTEM": "1",
             "EDITOR": "hx",
@@ -525,13 +581,12 @@ def main() -> int:
                 raise RuntimeError(f"Invalid sandbox PATH entry: {entry}")
         bwrap.append(["--setenv", "PATH", sandbox_path])
 
-        metadata_dir = git_metadata_dir(root)
-        if metadata_dir is not None and not metadata_dir.is_relative_to(root):
-            add_bind(bwrap, "--bind", metadata_dir, metadata_dir)
+        if root is not None:
+            metadata_dir = git_metadata_dir(root)
+            if metadata_dir and not metadata_dir.is_relative_to(root):
+                add_bind(bwrap, "--bind", metadata_dir, metadata_dir)
 
-        # Preserve the former shell wrapper's newline-terminated hash input.
-        digest = hashlib.sha256(f"{root}\n".encode()).hexdigest()
-        sandbox_tmp = home / ".local/share/pi-tmp" / digest
+        sandbox_tmp = home / ".local/share/pi-tmp" / tmp_key
         sandbox_tmp.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(sandbox_tmp, 0o700)
         add_bind(bwrap, "--bind", sandbox_tmp, sandbox_tmp)
