@@ -12,9 +12,11 @@
       cp ${./pineapplehunter/wrapper/pi_remote_setup.py} "$out/pi_remote_setup.py"
       cp ${./pineapplehunter/wrapper/pi_remote_ticket.py} "$out/pi_remote_ticket.py"
     '';
-    setup = pkgs.writeShellScriptBin "pi-remote-setup" ''
-      exec ${pkgs.python3}/bin/python3 -Es ${setupScripts}/pi_remote_setup.py "$@"
-    '';
+    setup = pkgs.writeShellApplication {
+      name = "pi-remote-setup";
+      runtimeInputs = [ pkgs.gnupg pkgs.openssh ];
+      text = ''exec ${pkgs.python3}/bin/python3 -Es ${setupScripts}/pi_remote_setup.py "$@"'';
+    };
     daemon = "${client}/bin/pi-remote-request-ticket --dbus";
   in {
     options.programs.pi-coding-agent.sandbox.remoteTicketClient = lib.mkOption {
@@ -24,7 +26,7 @@
     };
     config = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
       programs.pi-coding-agent.sandbox.remoteTicketClient = client;
-      home.packages = [ client setup ];
+      home.packages = [ setup ];
       systemd.user.services.pi-remote-ticket = {
         Unit.Description = "Pi Remote host ticket broker";
         Service = {

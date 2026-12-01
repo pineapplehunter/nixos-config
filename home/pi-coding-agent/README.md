@@ -366,17 +366,7 @@ systemd can see the enrolled key on the host:
 systemd-run --user --quiet --pipe --wait --collect -- ssh-add -l -E sha256
 ```
 
-On `beast`, the lingering user manager starts the GnuPG SSH socket at boot;
-no login or shell import is needed. If the enrolled key is missing, add it
-once to that agent (substitute the enrolled key's private key path):
-
-```sh
-SSH_AUTH_SOCK="$(gpgconf --list-dirs agent-ssh-socket)" ssh-add ~/.ssh/id_ed25519
-```
-
-A forwarded agent is not available at boot. A key that requires a passphrase
-may still need to be unlocked for the first signature after reboot.
-On hosts using a different agent, run
+On hosts where systemd does not see the right agent, run
 `systemctl --user import-environment SSH_AUTH_SOCK` from the shell that sees
 it and restart `pi-remote-ticket.service` after a socket change.
 The broker matches the gateway's enrolled fingerprint against local identities
@@ -388,7 +378,8 @@ After installing the updated Home Manager module, start **new** Pi wrappers
 and workers: D-Bus filters are created at launch. Do not retain the old CA
 issuer/service or mTLS fallback. An unenrolled host can still use ordinary Pi.
 
-Inside the wrapper, `pi-remote-request-ticket` takes just one canonical
+`pi-remote-request-ticket` is an internal helper on Pi's PATH, not the host's
+login PATH. Inside the wrapper it takes just one canonical
 `ssh-ed25519 BASE64` agent public key on stdin (optional final LF). Its stdout
 is a short-lived secret; pipe it only to the requesting agent, never log it.
 A dedicated worker bus allows only `PiRemoteTicket1.RequestTicket` and `PiRemoteTicket1.GetWebSocketURL`; parent
@@ -402,6 +393,35 @@ are on the sandbox PATH and `pi-remote-ticket.service` is D-Bus activatable
 on the host. Verify the origin, TLS trust and enrollment name and loaded key; never send
 tickets or private keys with diagnostics. Disable the host in `/admin/hosts`
 to revoke it; to rotate, disable the old enrollment and enroll the new public key under the same name.
+
+### Unlock the SSH key on `beast`
+
+The lingering user manager starts the GnuPG SSH socket at boot. A forwarded or
+shell-started agent does not supply keys to this agent.
+
+Import the enrolled key **once**, from an interactive host terminal. Use its
+private key path if it differs from the example:
+
+```sh
+GPG_TTY="$(tty)" gpg-connect-agent updatestartuptty /bye
+SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/gnupg/S.gpg-agent.ssh" ssh-add "$HOME/.ssh/id_ed25519"
+```
+
+Choose a passphrase for GnuPG's imported copy and check that `ssh-add` reports
+`Identity added`. This does not change the original key or its enrollment.
+
+GnuPG keeps the imported key across reboots, but not its cached passphrase.
+After a reboot, or when the passphrase cache expires, log in and run:
+
+```sh
+pi-remote-setup unlock
+```
+
+Enter the passphrase you chose for GnuPG. The command sets GnuPG's terminal
+and tests signing with `~/.ssh/id_ed25519.pub` by default. Pass a different
+public key path as `pi-remote-setup unlock /path/to/key.pub` if needed. If Pi
+Remote and Pi's Git signer use the same key, this unlocks both. No separate
+`ssh-agent` or broker restart is needed.
 
 ## Checks
 

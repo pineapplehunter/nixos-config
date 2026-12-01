@@ -1,7 +1,10 @@
 """Interactive host configuration for the Pi Remote ticket broker."""
+import argparse
 import json
+import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import tempfile
 from urllib.parse import urlsplit
@@ -9,7 +12,7 @@ from urllib.parse import urlsplit
 from pi_remote_ticket import DEFAULT_ORIGIN, parse_origin
 
 
-def main():
+def enroll():
     path = Path.home() / '.config/pi-remote/host.json'
     config = json.loads(path.read_text()) if path.exists() else {}
     name = config.get('host_name') or socket.gethostname()
@@ -37,8 +40,33 @@ def main():
     print(f'Saved {path}: {name} → {url}')
 
 
+def unlock(public_key):
+    if not sys.stdin.isatty():
+        raise ValueError('run unlock from an interactive host terminal')
+    env = dict(os.environ, GPG_TTY=os.ttyname(sys.stdin.fileno()))
+    env['SSH_AUTH_SOCK'] = subprocess.check_output(
+        ['gpgconf', '--list-dirs', 'agent-ssh-socket'], env=env, text=True,
+    ).strip()
+    subprocess.run(['gpg-connect-agent', 'updatestartuptty', '/bye'], env=env, check=True)
+    subprocess.run(['ssh-add', '-T', str(public_key.expanduser())], env=env, check=True)
+    print('SSH key unlocked.')
+
+
+def main():
+    parser = argparse.ArgumentParser(prog='pi-remote-setup', description=__doc__)
+    commands = parser.add_subparsers(dest='command')
+    command = commands.add_parser('unlock', help='Unlock an existing key in the host GnuPG SSH agent.')
+    command.add_argument('public_key', type=Path, nargs='?', default=Path('~/.ssh/id_ed25519.pub'),
+                         help='Public key to test (default: ~/.ssh/id_ed25519.pub)')
+    args = parser.parse_args()
+    if args.command == 'unlock':
+        unlock(args.public_key)
+    else:
+        enroll()
+
+
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, EOFError, OSError) as exc:
+    except (ValueError, EOFError, OSError, subprocess.CalledProcessError) as exc:
         sys.exit(f'pi-remote-setup: {exc}')

@@ -84,8 +84,10 @@ def agent_sign(fingerprint, message):
     env = {'PATH': os.environ['PATH'], 'SSH_AUTH_SOCK': sock,
            'SSH_ASKPASS_REQUIRE': 'never'}
     listing = subprocess.run(['ssh-add', '-L'], env=env, capture_output=True, timeout=5)
+    if listing.returncode == 2:
+        raise AgentKeyUnavailable('could not connect to the host SSH agent at SSH_AUTH_SOCK')
     if listing.returncode:
-        raise AgentKeyUnavailable('host SSH agent is unavailable or has no loaded identities')
+        raise AgentKeyUnavailable('host SSH agent did not list any identities')
     identities = listing.stdout.splitlines()
     for identity in identities:
         fields = identity.split()

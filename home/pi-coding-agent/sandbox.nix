@@ -143,6 +143,8 @@ in
               lib.makeBinPath [
                 pkgs.bubblewrap
                 pkgs.xdg-dbus-proxy
+                # Also available when Pi is launched with BUBBLEUNWRAP.
+                sandbox.remoteTicketClient
               ]
             } \
             --set PI_SANDBOX_PATH ${lib.escapeShellArg "${sandboxTools}/bin"} \
