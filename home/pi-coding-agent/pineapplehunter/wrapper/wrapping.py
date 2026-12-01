@@ -33,13 +33,34 @@ def fail(message: str) -> NoReturn:
     raise SystemExit(1)
 
 
-def project_root(marker: str) -> Path:
-    current = Path.cwd()
-    while not (current / marker).is_file():
-        if current.parent == current:
-            fail(f"{marker} not found")
-        current = current.parent
-    return current
+def project_root() -> Path:
+    cwd = Path.cwd()
+    for current in (cwd, *cwd.parents):
+        marker = current / ".git"
+        if marker.is_dir() or marker.is_file():
+            return current
+    fail("No .git found in the current directory or its parents; use pi @cwd")
+
+
+def git_metadata_dir(root: Path) -> Path | None:
+    marker = root / ".git"
+    if not marker.is_file():
+        return None
+    prefix = "gitdir: "
+    pointer = marker.read_text().strip()
+    if not pointer.startswith(prefix):
+        raise RuntimeError(f"Invalid Git pointer: {marker}")
+    git_dir = (root / pointer.removeprefix(prefix)).resolve()
+    # Linked worktrees share the main checkout's metadata. Submodules and
+    # separate Git directories have no commondir file.
+    common_file = git_dir / "commondir"
+    common_dir = (
+        (git_dir / common_file.read_text().strip()).resolve()
+        if common_file.is_file() else git_dir
+    )
+    if not (git_dir / "HEAD").is_file() or not (common_dir / "objects").is_dir():
+        raise RuntimeError(f"Invalid Git directory for {marker}")
+    return common_dir
 
 
 def flatten_args(groups: list[str | list[str]]) -> list[str]:
@@ -194,7 +215,7 @@ def parse_wrapper_args(
     arguments: list[str], bwrap: list[str | list[str]]
 ) -> tuple[bool, bool, list[str]]:
     debug = False
-    noflake = False
+    use_cwd = False
     index = 0
     while index < len(arguments) and arguments[index].startswith("@"):
         argument = arguments[index]
@@ -204,8 +225,8 @@ def parse_wrapper_args(
         if argument == "@debug-shell":
             debug = True
             index += 1
-        elif argument == "@noflake":
-            noflake = True
+        elif argument == "@cwd":
+            use_cwd = True
             index += 1
         elif argument == "@dev":
             bwrap.extend([
@@ -222,7 +243,7 @@ def parse_wrapper_args(
             index += 2
         else:
             fail(f"error while processing wrapping argument {argument}")
-    return debug, noflake, arguments[index:]
+    return debug, use_cwd, arguments[index:]
 
 
 def main() -> int:
@@ -231,11 +252,8 @@ def main() -> int:
             os.environ["EXECUTABLE"], [os.environ["EXECUTABLE"], *sys.argv[1:]]
         )
     executable = os.environ.get("EXECUTABLE")
-    marker = os.environ.get("PROJECT_ROOT_FILE")
     if not executable:
         fail("The environment variable EXECUTABLE is not set")
-    if not marker:
-        fail("The environment variable PROJECT_ROOT_FILE is not set")
     if not os.environ.get("PI_GIT_CONFIG"):
         fail("PI_GIT_CONFIG is not set")
     runtime_text = os.environ.get("XDG_RUNTIME_DIR")
@@ -252,8 +270,8 @@ def main() -> int:
             "run 'systemctl --user start pi-nix-daemon.socket' on the host"
         )
     extra_binds: list[str | list[str]] = []
-    debug, noflake, arguments = parse_wrapper_args(sys.argv[1:], extra_binds)
-    root = Path.cwd() if noflake else project_root(marker)
+    debug, use_cwd, arguments = parse_wrapper_args(sys.argv[1:], extra_binds)
+    root = Path.cwd() if use_cwd else project_root()
     has_wayland_clipboard = bool(os.environ.get("WAYLAND_DISPLAY"))
     (home / ".pi").mkdir(parents=True, exist_ok=True)
     (home / ".cache/nix").mkdir(parents=True, exist_ok=True)
@@ -507,15 +525,9 @@ def main() -> int:
                 raise RuntimeError(f"Invalid sandbox PATH entry: {entry}")
         bwrap.append(["--setenv", "PATH", sandbox_path])
 
-        git_file = root / ".git"
-        if git_file.is_file():
-            git_dir_text = (
-                git_file.read_text().strip().removeprefix("gitdir: ")
-            )
-            git_dir = (root / git_dir_text).resolve()
-            common = (git_dir / "commondir").read_text().strip()
-            common_dir = (git_dir / common).resolve()
-            add_bind(bwrap, "--bind", common_dir, common_dir)
+        metadata_dir = git_metadata_dir(root)
+        if metadata_dir is not None and not metadata_dir.is_relative_to(root):
+            add_bind(bwrap, "--bind", metadata_dir, metadata_dir)
 
         # Preserve the former shell wrapper's newline-terminated hash input.
         digest = hashlib.sha256(f"{root}\n".encode()).hexdigest()

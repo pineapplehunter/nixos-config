@@ -159,8 +159,7 @@ in
           rm -rf "$out/bin"
           mkdir "$out/bin"
           makeWrapper "${lib.getExe' wrapper "bubble-wrapper"}" "$out/bin/pi" \
-            --set EXECUTABLE "${lib.getExe pkgs.pi-coding-agent}" \
-            --set PROJECT_ROOT_FILE flake.nix
+            --set EXECUTABLE "${lib.getExe pkgs.pi-coding-agent}"
         '';
       };
     in

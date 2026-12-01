@@ -22,14 +22,15 @@ The existing Discord webhook is not used or changed.
 Set up [Host Codex chat](../pi-coding-agent/README.md#host-codex-chat) as
 `shogo` on Beast before running the monitor. Reviews and repair attempts use
 `codex-host/gpt-6.2-sol`, regardless of Pi's configured default. The timer uses
-the Bubblewrap/Pueue wrapper with `@noflake`, making the year's state directory
-the sandbox root without requiring a `flake.nix`. Its built-in `read`, `bash`,
-`edit`, and `write` tools are enabled. Only the host Codex provider and
-`validate-report.ts` extensions are loaded; MCP, skills, project resources, and
-context files are disabled. The normal wrapper mounts still apply, including
-writable Pi configuration and Nix cache access; this is not a dedicated-user
-sandbox. The webhook stays outside the sandbox and is never included in the
-prompt. Website content is sent to the configured AI provider when changes occur.
+the Bubblewrap/Pueue wrapper with `@cwd`, making the year's state directory
+the sandbox root without requiring a Git checkout.
+Its built-in `read`, `bash`, `edit`, and `write` tools are enabled. Only the host
+Codex provider and `validate-report.ts` extensions are loaded; MCP, skills,
+project resources, and context files are disabled. The normal wrapper mounts
+still apply, including writable Pi configuration and Nix cache access; this is
+not a dedicated-user sandbox. The webhook stays outside the sandbox and is never
+included in the prompt. Website content is sent to the configured AI provider
+when changes occur.
 
 Rebuild Beast using the usual repository workflow. Then, as `shogo` on Beast:
 

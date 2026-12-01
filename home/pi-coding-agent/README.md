@@ -83,12 +83,17 @@ before submitting the prompt and validates `pueue-subagent-exit` success/error.
 
 ## Wrapper flags
 
-Use `pi @noflake` to sandbox the current directory
-instead of finding an ancestor `flake.nix`. That directory is writable inside
-the sandbox. Wrapper flags precede Pi arguments, for example:
+By default, `pi` makes the nearest Git checkout writable inside the sandbox.
+It walks up from the current directory to the first `.git` directory or file,
+without looking for `flake.nix` or any other Nix project files. If a
+`.git` file points outside the checkout, the wrapper also mounts the Git
+metadata writable (including the shared metadata for linked worktrees).
+
+Use `pi @cwd` to make only the current directory the project root, whether or
+not it is in Git. Wrapper flags precede Pi arguments, for example:
 
 ```sh
-pi @noflake --print "Summarize this directory"
+pi @cwd --print "Summarize this directory"
 ```
 
 Combine with `@debug-shell`, `@allow PATH` (read-only), or `@allow-rw PATH`.

@@ -250,7 +250,7 @@ baseline.json、current.json、changes.diff、archive/ は変更しないでく�
         raise FileNotFoundError("Run pi-update to install the codex-host extension")
     with (state / "pi.log").open("w", encoding="utf-8") as log:
         subprocess.run([
-            "pi", "@noflake", "--model", "codex-host/gpt-6-luna",
+            "pi", "@cwd", "--model", "codex-host/gpt-6-luna",
             "--print", "--no-session", "--no-extensions",
             "--extension", str(codex_extension),
             "--extension", os.environ["SOICT_REPORT_EXTENSION"], "--no-mcp",
