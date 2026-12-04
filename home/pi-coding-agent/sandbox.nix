@@ -86,11 +86,9 @@ in
       sandboxTools = pkgs.buildEnv {
         name = "pi-sandbox-tools";
         paths = [
-          subagent
-          subagentRunner
           piUpdate
-          pkgs.bubblewrap
           pkgs.bash
+          pkgs.bubblewrap
           pkgs.coreutils
           pkgs.curl-upki
           pkgs.diffutils
@@ -103,6 +101,8 @@ in
           pkgs.gnused
           pkgs.gnutar
           pkgs.helix
+          pkgs.jq
+          pkgs.mcp-dbus-proxy
           pkgs.nix
           pkgs.nix-search-cli
           pkgs.nodejs
@@ -111,12 +111,13 @@ in
           pkgs.pi-coding-agent
           pkgs.pueue
           pkgs.ripgrep
-          pkgs.mcp-dbus-proxy
+          portalClients
           sandbox.clipboardClient
           sandbox.gitSigningClient
           sandbox.remoteTicketClient
           skillPython
-          portalClients
+          subagent
+          subagentRunner
         ]
         ++ lib.optional githubFetchEnabled sandbox.githubFetchClient;
         pathsToLink = [ "/bin" ];
