@@ -1,0 +1,24 @@
+The in-process decompressor must return an unterminated final line, just
+like libpipeline. Otherwise a gzipped `.so` alias without a trailing
+newline (e.g. wl-copy.1) disappears from the index.
+
+--- a/src/decompress.c
++++ b/src/decompress.c
+@@ -375,6 +375,8 @@ const char *decompress_readline (decompress *d)
+ 		cur = d->u.inprocess.buf + d->u.inprocess.offset;
+ 		end = memchr (cur, '\n',
+ 		              d->u.inprocess.len - d->u.inprocess.offset);
++		if (!end && d->u.inprocess.offset < d->u.inprocess.len)
++			end = d->u.inprocess.buf + d->u.inprocess.len - 1;
+ 		if (end) {
+ 			d->u.inprocess.line_cache =
+ 			        xstrndup (cur, end - cur + 1);
+@@ -403,6 +405,8 @@ const char *decompress_peekline (decompress *d)
+ 		cur = d->u.inprocess.buf + d->u.inprocess.offset;
+ 		end = memchr (cur, '\n',
+ 		              d->u.inprocess.len - d->u.inprocess.offset);
++		if (!end && d->u.inprocess.offset < d->u.inprocess.len)
++			end = d->u.inprocess.buf + d->u.inprocess.len - 1;
+ 		if (end) {
+ 			d->u.inprocess.line_cache =
+ 			        xstrndup (cur, end - cur + 1);

@@ -271,9 +271,16 @@ in
 
       documentation = {
         dev.enable = true;
-        man.cache = {
-          enable = true;
-          generateAtRuntime = true;
+        man = {
+          cache = {
+            enable = true;
+            generateAtRuntime = true;
+          };
+          # Let mandb read gzipped pages in-process instead of forking gzip for each lookup.
+          man-db.package = pkgs.man-db.overrideAttrs (old: {
+            buildInputs = old.buildInputs ++ [ pkgs.zlib ];
+            patches = old.patches ++ [ ../overlay/patches/man-db-unterminated-line.patch ];
+          });
         };
       };
 
