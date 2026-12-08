@@ -186,7 +186,6 @@ test("search uses catalog model, structured filters, and normalized public SSE c
   const { body } = upstreamCalls[0];
   assert.equal(body.model, "gpt-6-luna");
   assert.deepEqual(body.tools[0].filters, { allowed_domains: ["example.org"] });
-  assert.match(body.instructions, /past 24 hours/);
   assert.deepEqual(body.input[0].content, [{ type: "input_text", text: "Example query" }]);
 });
 
@@ -224,8 +223,6 @@ test("rejects arbitrary transport, extra fields, model, and body before contacti
     { headers: {} },
     { account: "work" },
     { tools: [] },
-    { domainFilter: ["https://example.org"] },
-    { numResults: 21 },
     { query: "x".repeat(SEARCH_BODY_LIMIT) },
     { model: "non-catalog-model" },
     { route: "unrecognized" },

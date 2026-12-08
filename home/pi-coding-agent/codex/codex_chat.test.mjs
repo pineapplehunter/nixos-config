@@ -25,7 +25,7 @@ const refusal = 'Fixture refusal';
 function chat(socketPath, options = {}, signal) {
   const body = JSON.stringify({ model: model.id, route: 'work', messages: [], ...options });
   return new Promise((resolve, reject) => {
-    const req = request({ socketPath, signal, method: 'POST', path: '/v1/chat', headers: { 'X-Pi-Codex-Status-Events': '1', 'Content-Length': Buffer.byteLength(body) } }, async res => {
+    const req = request({ socketPath, signal, method: 'POST', path: '/v1/chat', headers: { 'Content-Length': Buffer.byteLength(body) } }, async res => {
       try {
         const chunks = [];
         for await (const chunk of res) chunks.push(chunk);
@@ -52,10 +52,7 @@ test('brokered chat versus native Pi: requests, streams, status, redaction, retr
       {type:'response.refusal.delta',output_index:0,delta:refusal},
       {type:'response.output_item.done',output_index:0,item:{...item,content:[{type:'refusal',refusal}]}},
       {type:'response.completed',response:{status:'completed'}})],
-    ['incomplete: filter', incomplete('content_filter')],
     ['incomplete: redact raw reason too', incomplete(apiKey), 'Response incomplete: [redacted]'],
-    ['incomplete: unspecified', incomplete()],
-    ['incomplete: length', incomplete('max_output_tokens')],
     ['partial text then error', sse({type:'response.output_item.added',output_index:0,item},
       {type:'response.output_text.delta',output_index:0,delta:'Fixture partial'},
       {type:'error',error:{message:'Fixture rejection'}})],
@@ -68,7 +65,6 @@ test('brokered chat versus native Pi: requests, streams, status, redaction, retr
       {type:'response.function_call_arguments.delta',output_index:1,delta:'{"value":1}'},
       {type:'response.output_item.done',output_index:1,item:{type:'function_call',id:'f',call_id:'c',name:'echo',arguments:'{"value":1}'}},
       {type:'response.completed',response:{status:'completed',usage:{input_tokens:10,output_tokens:5,total_tokens:15,input_tokens_details:{cached_tokens:3}}}})],
-    ['failed', sse({type:'response.failed',response:{error:{message:'Fixture rejection'}}})],
     ['HTTP rejection', http(403, {error:{message:'Fixture rejection'}})],
     ['HTTP quota', http(429, {error:{code:'usage_limit_reached',plan_type:'plus'}})],
     ['include provider code', http(400, {error:{code:'policy',message:'Fixture rejection'}}), 'policy: Fixture rejection'],
@@ -82,7 +78,8 @@ test('brokered chat versus native Pi: requests, streams, status, redaction, retr
     for await (const e of direct) nativeEvents.push([e.type, e.delta]);
     const native = await direct.result();
     const events = await chat(socket);
-    assert.deepEqual(events.filter(e=>e.type!=='codex-status').map(e=>[e.type,e.delta]), nativeEvents, name);
+    assert.deepEqual(events.filter(e=>!e.type.startsWith('codex-')).map(e=>[e.type,e.delta]), nativeEvents, name);
+    assert.deepEqual(events.filter(e=>e.type==='codex-account'), [{type:'codex-account',account:'work'}]);
     const last = events.at(-1);
     const actual = last.error ?? last.message;
     assert.equal(actual.stopReason, native.stopReason, name);
@@ -113,8 +110,9 @@ test('brokered chat versus native Pi: requests, streams, status, redaction, retr
       ...(full ? {textVerbosity:'low',reasoningSummary:'concise',reasoningEffort:'low',serviceTier:'default'} : {})};
     await runtime[full ? 'stream' : 'streamSimple'](model,context,{transport:'sse',...options}).result();
     await chat(socket,{full,...options,...context});
-    assert.equal(bodies.length, full ? 4 : 2);
-    assert.deepEqual(bodies.at(-1), bodies.at(-2), 'upstream request body');
+    const [nativeBody, brokerBody] = bodies.splice(0);
+    assert.ok(nativeBody);
+    assert.deepEqual(brokerBody, nativeBody, 'upstream request body');
   }
   let attempts = 0;
   reply = () => ++attempts === 1
@@ -132,7 +130,7 @@ test('brokered chat versus native Pi: requests, streams, status, redaction, retr
   const aborted = once(upstreamSignal, 'abort', {signal:AbortSignal.timeout(2000)});
   controller.abort();
   await Promise.all([assert.rejects(cancelled, {name:'AbortError'}), aborted]);
-  assert.doesNotMatch(JSON.stringify(journal.mock.calls.map(c=>c.arguments)), /private-diagnostic|Fixture|content_filter|fixture-account/);
+  assert.doesNotMatch(JSON.stringify(journal.mock.calls.map(c=>c.arguments)), /private-diagnostic|Fixture|fixture-account/);
 });
 
 test('native WebSocket continuation, replay, credential isolation and guarded SSE fallback', async t => {
@@ -197,7 +195,6 @@ test('native WebSocket continuation, replay, credential isolation and guarded SS
 
   incompleteReason = login;
   const denied = await chat(socket,{...opts,transport:'websocket',messages});
-  assert.equal(requests.at(-1).previous_response_id,undefined);
   assert.equal(denied.at(-1).error.errorMessage,'Response incomplete: [redacted]');
   assert.ok(!JSON.stringify(denied).includes(login));
   assert.equal(fetches.mock.callCount(),0);

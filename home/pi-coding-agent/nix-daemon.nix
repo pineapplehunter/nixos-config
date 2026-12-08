@@ -1,10 +1,6 @@
 {
   flake.homeModules.pi-coding-agent =
     { pkgs, lib, ... }:
-    let
-      nixProxyPackage =
-        if lib.versionAtLeast pkgs.nix.version "2.36" then pkgs.nix else pkgs.nixVersions.latest;
-    in
     {
       config.systemd.user = lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
         services."pi-nix-daemon@" = {
@@ -12,7 +8,7 @@
           Service = {
             # Handle the accepted socket on stdio without setting up build cgroups.
             ExecStart = lib.escapeShellArgs [
-              (lib.getExe' nixProxyPackage "nix-daemon")
+              (lib.getExe' pkgs.nixVersions.latest "nix-daemon")
               "--stdio"
               "--store"
               "unix:///nix/var/nix/daemon-socket/socket"

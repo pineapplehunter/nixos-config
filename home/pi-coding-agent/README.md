@@ -2,35 +2,31 @@
 
 Home Manager installs the Bubblewrap-wrapped `pi`, `pi-update`,
 Pueue/Node sandbox tools, subagent launcher/runner, clipboard,
-portal clients, and host MCP registrations. Host/runtime sources remain under
-`pineapplehunter/wrapper/` and `pineapplehunter/tools/subagents/`.
+portal clients, and host MCP registrations.
 
-`default.nix` imports the sandbox and host daemon files, which together define
-the Pi Home Manager module. `sandbox.nix` assembles the wrapper. The clipboard,
-Git signing, GitHub fetch, Codex broker, and Nix proxy files define their own
-services and activation files.
+Start at `default.nix` for the Home Manager module. Source layout:
+
+- `sandbox.nix` assembles the wrapper and its PATH; the launcher and D-Bus clients live in `pineapplehunter/wrapper/`.
+- `pi-update.nix` packages the resource updater. `mcp.nix` registers enabled MCP servers and supplies their bus names to the wrapper.
+- `codex/` contains the host broker, auth command, image integration, and their packaging.
+- `pineapplehunter/tools/subagents/` contains the subagent launcher and runner.
+- The remaining service modules configure clipboard, Git signing, GitHub fetch, the Nix proxy, and Pi Remote tickets.
 
 Extensions, global skills, external package declarations, and shared agent
-instructions now live in the separate
+instructions live in the separate
 [pi-customizations](https://github.com/pineapplehunter/pi-customizations)
-repository. This module no longer imports those resources into the Nix store,
-writes a package list during activation, or manages the global `AGENTS.md`.
-Project-specific `.pi/skills` stay in this repository.
+repository. Project-specific `.pi/skills` stay in this repository.
 
-## Migration / updating
+## Installing and updating customizations
 
-1. Rebuild Home Manager/NixOS once to install the updater and new runtime paths.
-2. Before launching Pi or subagents, update the managed checkout:
+After activating Home Manager/NixOS to install `pi-update`, populate the
+managed checkout before launching Pi or subagents:
 
-   ```sh
-   pi-update --local /absolute/path/to/pi-customizations
-   ```
-
-3. Commit/push the resource repository to its default GitHub location, then use:
-
-   ```sh
-   pi-update
-   ```
+```sh
+pi-update
+# Or install from a local source checkout:
+pi-update --local /absolute/path/to/pi-customizations
+```
 
 Plain `pi-update` shallow-clones the configured Git source. `--local` copies the
 working tree, including uncommitted changes, without modifying the source or
@@ -39,10 +35,9 @@ copying its `node_modules`. `--repo URL`/`--branch NAME` (or
 `pineapplehunter/pi-customizations` `main` source.
 
 The updater installs runtime dependencies with `npm ci` before replacing
-`~/.pi/agent/pi-update/checkout`. Pi loads that directory as a local package
-using its existing manifest. No tarball or per-resource symlinks are needed.
-Migration retires the old updater-owned npm package, archives, and snapshots
-without deleting unrelated packages or files.
+`~/.pi/agent/pi-update/checkout`. It does not install Pi peer dependencies
+or run dependency scripts. Pi loads the checkout as a local package using
+its `package.json`.
 
 The launcher explicitly loads `extensions/pueue-tool/index.ts` and
 `extensions/subagent-pueue/index.ts` from the managed checkout, including
@@ -52,11 +47,12 @@ and Pi reload/restart. Pi itself remains Nix-managed:
 `pi-update` invokes the unwrapped executable's `update --extensions`, not
 `pi update` (which would request a self-update).
 
-The updater preserves unrelated preferences/packages, authentication, sessions,
-and MCP settings. It tracks owned package entries, retires the two old
-Nix-store resource packages, and refreshes configured global external packages
-after activating the checkout. A failed external update exits nonzero but may
-leave the new checkout active; retry after fixing the error.
+The updater preserves unrelated preferences, authentication, sessions, and
+MCP settings. It tracks the external package entries it adds and preserves
+manual package choices, including version pins and resource filters. It
+refreshes configured global external packages after activating the checkout.
+A failed external update exits nonzero but may leave the new checkout active;
+retry after fixing the error.
 Home Manager activation itself performs no customization/package network update.
 
 See [Upstream sources and update notes](UPSTREAM.md) for the patched packages,
@@ -358,9 +354,8 @@ accept the displayed defaults. Alternatively, set
 ```
 
 The default origin is `https://pi-agent.s.ihavenojob.work`. To use another
-gateway add an `origin` field. Upgrade the gateway before the broker. Replace
-the old `host_id` setting with the exact enabled enrollment name. Verify that
-systemd can see the enrolled key on the host:
+gateway add an `origin` field. Verify that systemd can see the enrolled key
+on the host:
 
 ```sh
 systemd-run --user --quiet --pipe --wait --collect -- ssh-add -l -E sha256
@@ -375,8 +370,8 @@ and uses SSHSIG without opening any host private key file.
 The private origin must serve `/agent/challenge`, `/agent/ticket` and
 `/agent/ws` with a certificate trusted by the host and the sandbox. The extension discovers `wss://agents.example.org/agent/ws` from this origin via `pi-remote-request-ticket --ws-url`.
 After installing the updated Home Manager module, start **new** Pi wrappers
-and workers: D-Bus filters are created at launch. Do not retain the old CA
-issuer/service or mTLS fallback. An unenrolled host can still use ordinary Pi.
+and workers: D-Bus filters are created at launch. An unenrolled host can still
+use ordinary Pi.
 
 `pi-remote-request-ticket` is an internal helper on Pi's PATH, not the host's
 login PATH. Inside the wrapper it takes just one canonical

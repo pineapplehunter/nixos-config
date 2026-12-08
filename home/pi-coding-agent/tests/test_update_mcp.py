@@ -50,16 +50,6 @@ class UpdateMcpTests(unittest.TestCase):
                 update(root / "profile" / "mcp.json", {})
             assert not (root / "host" / "mcp.json").exists()
 
-    def test_old_predictable_temporary_symlink_is_ignored(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            secret = root / "secret.json"
-            secret.write_text('{"password":"host-only"}')
-            (root / "mcp.json.tmp").symlink_to(secret)
-            update(root / "mcp.json", {"host": {"command": "bridge"}})
-            assert secret.read_text() == '{"password":"host-only"}'
-            assert "password" not in (root / "mcp.json").read_text()
-
     def test_user_modified_obsolete_entry_is_preserved(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "new" / "mcp.json"

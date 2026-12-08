@@ -1,22 +1,22 @@
 { pkgs, codexImages }:
 let
   piRoot = "${pkgs.pi-coding-agent}/lib/node_modules/pi-monorepo";
-  broker = pkgs.replaceVars ./pineapplehunter/wrapper/codex_host.mts {
+  broker = pkgs.replaceVars ./codex_host.mts {
     PI_RUNTIME = "${piRoot}/dist/index.js";
     PI_AI_RETRY = "${piRoot}/node_modules/@earendil-works/pi-ai/dist/utils/retry.js";
   };
-  ws = pkgs.replaceVars ./pineapplehunter/wrapper/codex_chat_ws.mts {
+  ws = pkgs.replaceVars ./codex_chat_ws.mts {
     PI_TRANSCRIPT = "${piRoot}/node_modules/@earendil-works/pi-ai/dist/utils/transcript.js";
     PI_CODEX_API = "${piRoot}/node_modules/@earendil-works/pi-ai/dist/api/openai-codex-responses.js";
   };
-  chatTest = pkgs.replaceVars ./pineapplehunter/wrapper/codex_chat.test.mjs {
+  chatTest = pkgs.replaceVars ./codex_chat.test.mjs {
     PI_CODEX_API = "${piRoot}/node_modules/@earendil-works/pi-ai/dist/api/openai-codex-responses.js";
   };
-  image = pkgs.replaceVars ./pineapplehunter/wrapper/codex_image_host.mts {
+  image = pkgs.replaceVars ./codex_image_host.mts {
     PI_RUNTIME = "${piRoot}/dist";
     IMAGE_PACKAGE = codexImages;
   };
-  tsconfig = pkgs.replaceVars ./pineapplehunter/wrapper/codex-tsconfig.json {
+  tsconfig = pkgs.replaceVars ./codex-tsconfig.json {
     PI_ROOT = piRoot;
   };
 in
@@ -29,8 +29,8 @@ pkgs.runCommand "pi-codex-host" {
   cp ${broker} codex_host.mts
   cp ${ws} codex_chat_ws.mts
   cp ${image} codex_image_host.mts
-  cp ${./pineapplehunter/wrapper/codex_search.mts} codex_search.mts
-  cp ${./pineapplehunter/wrapper/codex_protocol.mts} codex_protocol.mts
+  cp ${./codex_search.mts} codex_search.mts
+  cp ${./codex_protocol.mts} codex_protocol.mts
   cp ${tsconfig} tsconfig.json
   tsc --project tsconfig.json --pretty false
   for file in ./*.mts; do

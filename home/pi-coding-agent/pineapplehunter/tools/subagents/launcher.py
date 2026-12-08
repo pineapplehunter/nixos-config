@@ -86,30 +86,33 @@ def ensure_idle(directory, session_id):
 
 
 def defaults(options, state, agent_source):
-    config_path = agent_source / "subagents.json"
-    saved = state / "selection.json"
-    if options.resume and not options.profile and saved.is_file():
-        preset = json.loads(saved.read_text())
+    if options.run or (options.resume and not options.profile):
+        preset = json.loads((state / "selection.json").read_text())
     else:
-        config = (
-            json.loads(config_path.read_text()) if config_path.exists() else {}
-        )
-        if not isinstance(config, dict):
-            raise ValueError(f"{config_path}: expected an object")
-        if "profiles" in config:
-            profiles = config["profiles"]
-            name = options.profile or config.get("defaultProfile")
-            if not isinstance(profiles, dict) or name not in profiles:
-                raise ValueError(f"Unknown subagent profile: {name}")
-            preset = profiles[name]
-        elif options.profile:
-            raise ValueError("Configure named presets with /subagents first")
-        else:
-            preset = config  # Legacy single-model configuration.
+        config_path = agent_source / "subagents.json"
+        try:
+            config = json.loads(config_path.read_text())
+        except FileNotFoundError:
+            raise ValueError(
+                "Configure named presets with /subagents first"
+            ) from None
+        if (
+            not isinstance(config, dict)
+            or not isinstance(config.get("profiles"), dict)
+            or not isinstance(config.get("defaultProfile"), str)
+        ):
+            raise ValueError(
+                f"{config_path}: expected named presets and a default"
+            )
+        profiles = config["profiles"]
+        name = options.profile or config["defaultProfile"]
+        if name not in profiles:
+            raise ValueError(f"Unknown subagent profile: {name}")
+        preset = profiles[name]
     if not isinstance(preset, dict):
         raise ValueError("Subagent preset must be an object")
     options.model = preset.get("model")
-    options.thinking = preset.get("thinkingLevel", "off")
+    options.thinking = preset.get("thinkingLevel")
     if (
         not isinstance(options.model, str)
         or not re.fullmatch(r"[^/\s]+/\S+", options.model)
@@ -307,9 +310,7 @@ def sandbox_command(options, state, agent_source):
         command.extend(["--extension", str(path)])
     if options.codex_host:
         command.extend(["--provider", CODEX_HOST])
-    command.extend(["--model", options.model])
-    if options.thinking:
-        command.extend(["--thinking", options.thinking])
+    command.extend(["--model", options.model, "--thinking", options.thinking])
     bwrap_args = [
         arg for group in bwrap
         for arg in ([group] if isinstance(group, str) else group)
@@ -320,23 +321,12 @@ def sandbox_command(options, state, agent_source):
 def run_child(options, state, agent_source):
     os.set_blocking(sys.stdout.fileno(), True)
     with lock(state, "execution.lock"):
-        with (state / "stdout.log").open("wb") as output:
-            with subprocess.Popen(
-                sandbox_command(options, state, agent_source),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                bufsize=0,
-            ) as process:
-                assert process.stdout is not None
-                while chunk := process.stdout.read(65536):
-                    output.write(chunk)
-                    output.flush()
-                    sys.stdout.buffer.write(chunk)
-                    sys.stdout.buffer.flush()
-                returncode = process.wait()
+        # Pueue captures the runner's output directly for this task.
+        returncode = subprocess.run(
+            sandbox_command(options, state, agent_source),
+            stdin=subprocess.DEVNULL, stderr=subprocess.STDOUT,
+        ).returncode
         print(f"Report: {state / 'response.md'}", flush=True)
-        print(f"Output: {state / 'stdout.log'}", flush=True)
         if returncode == 0:
             command = [
                 "pi-subagent",
@@ -458,7 +448,6 @@ def main():
         }) + "\n")
         (state / "prompt.md").write_text(prompt)
         (state / "response.md").write_text("")
-        (state / "stdout.log").write_text("")
         group = subprocess.run(
             ["pueue", "group", "add", "--parallel", "4", "subagent"],
             capture_output=True,
@@ -513,7 +502,6 @@ def main():
                     "thinking_level": options.thinking,
                     "state_directory": str(state),
                     "response_path": str(state / "response.md"),
-                    "stdout_path": str(state / "stdout.log"),
                 },
                 indent=2,
             )

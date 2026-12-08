@@ -115,6 +115,35 @@ def add_copy(
     args.append(["--file", str(stream.fileno()), str(destination)])
 
 
+def add_etc_snapshots(
+    args: list[str | list[str]], files: list[BinaryIO],
+) -> Path:
+    # Preserve host network/timezone policy as per-launch snapshots.
+    for entry in ("/etc/hosts", "/etc/resolv.conf", "/etc/localtime"):
+        if Path(entry).is_file():
+            add_copy(args, files, entry, entry)
+    # Dereference /etc/static symlinks without exposing the whole tree.
+    for source in Path("/etc/nix").rglob("*"):
+        if source.is_file():
+            add_copy(args, files, source, source)
+    bundle = "/etc/ssl/certs/ca-certificates.crt"
+    if Path(bundle).is_file():
+        add_copy(args, files, bundle, bundle)
+        for alias in (
+            "/etc/ssl/certs/ca-bundle.crt",
+            "/etc/pki/tls/certs/ca-bundle.crt",
+        ):
+            args.append(["--symlink", bundle, alias])
+
+    upki_config = Path("/etc/upki/config.toml")
+    upki_cache = Path("/var/cache/upki")
+    if upki_config.is_file():
+        with upki_config.open("rb") as stream:
+            upki_cache = Path(tomllib.load(stream)["cache-dir"])
+        add_copy(args, files, upki_config, upki_config)
+    return upki_cache
+
+
 def portal_mount() -> Path | None:
     """Activate the document portal and return its host FUSE mount."""
 
@@ -195,6 +224,31 @@ def atomic_write(path: Path, data: bytes, mode: int = 0o600) -> None:
             pass
         Path(temporary).unlink(missing_ok=True)
         raise
+
+
+def write_identity_files(home: Path, directory: Path) -> tuple[str, ...]:
+    # The sandbox sees only root and the launching user/group.
+    uid, gid = os.getuid(), os.getgid()
+    user = pwd.getpwuid(uid)
+    group = grp.getgrgid(gid)
+    passwd = "root:x:0:0:root:/root:/bin/sh\n" if uid != 0 else ""
+    passwd += f"{user.pw_name}:x:{uid}:{gid}::{home}:/bin/sh\n"
+    groups = "root:x:0:\n" if gid != 0 else ""
+    groups += f"{group.gr_name}:x:{gid}:{user.pw_name}\n"
+    generated = {
+        "passwd": passwd,
+        "group": groups,
+        # Host systemd/mDNS NSS modules have no services in the sandbox.
+        "nsswitch.conf": (
+            "passwd: files\ngroup: files\nshadow: files\n"
+            "hosts: files dns\nnetworks: files\n"
+            "services: files\nprotocols: files\nrpc: files\n"
+        ),
+        "host.conf": "multi on\n",
+    }
+    for name, content in generated.items():
+        atomic_write(directory / name, content.encode(), 0o444)
+    return tuple(generated)
 
 
 def read_bwrap_info(
@@ -315,8 +369,7 @@ def main() -> int:
     if project_file is None:
         root = cwd if use_cwd else project_root()
         add_bind(workspace, "--bind", root, root)
-        # Preserve the former shell wrapper's newline-terminated hash input.
-        tmp_key = hashlib.sha256(f"{root}\n".encode()).hexdigest()
+        tmp_key = hashlib.sha256(os.fsencode(root)).hexdigest()
     else:
         try:
             project_file, directories = load_project(project_file)
@@ -455,28 +508,7 @@ def main() -> int:
                 fail("Timed out waiting for the D-Bus proxy")
             time.sleep(0.01)
 
-        # Resolve the host identity before entering the sandbox, which has no
-        # host account database. Only expose root and the launching user/group.
-        uid, gid = os.getuid(), os.getgid()
-        user = pwd.getpwuid(uid)
-        group = grp.getgrgid(gid)
-        passwd = "root:x:0:0:root:/root:/bin/sh\n" if uid != 0 else ""
-        passwd += f"{user.pw_name}:x:{uid}:{gid}::{home}:/bin/sh\n"
-        groups = "root:x:0:\n" if gid != 0 else ""
-        groups += f"{group.gr_name}:x:{gid}:{user.pw_name}\n"
-        generated = {
-            "passwd": passwd,
-            "group": groups,
-            # Host systemd/mDNS NSS modules have no services in the sandbox.
-            "nsswitch.conf": (
-                "passwd: files\ngroup: files\nshadow: files\n"
-                "hosts: files dns\nnetworks: files\n"
-                "services: files\nprotocols: files\nrpc: files\n"
-            ),
-            "host.conf": "multi on\n",
-        }
-        for name, content in generated.items():
-            atomic_write(instance_dir / name, content.encode(), 0o444)
+        identity_files = write_identity_files(home, instance_dir)
 
         bwrap: list[str | list[str]] = [
             "--unshare-all",
@@ -543,31 +575,9 @@ def main() -> int:
         }
         for key, value in environment.items():
             bwrap.append(["--setenv", key, value])
-        for name in generated:
+        for name in identity_files:
             add_copy(bwrap, sandbox_files, instance_dir / name, f"/etc/{name}")
-        # Preserve host network/timezone policy as per-launch snapshots.
-        for entry in ("/etc/hosts", "/etc/resolv.conf", "/etc/localtime"):
-            if Path(entry).is_file():
-                add_copy(bwrap, sandbox_files, entry, entry)
-        # Dereference /etc/static symlinks without exposing the whole tree.
-        for source in Path("/etc/nix").rglob("*"):
-            if source.is_file():
-                add_copy(bwrap, sandbox_files, source, source)
-        bundle = "/etc/ssl/certs/ca-certificates.crt"
-        if Path(bundle).is_file():
-            add_copy(bwrap, sandbox_files, bundle, bundle)
-            for alias in (
-                "/etc/ssl/certs/ca-bundle.crt",
-                "/etc/pki/tls/certs/ca-bundle.crt",
-            ):
-                bwrap.append(["--symlink", bundle, alias])
-
-        upki_config = Path("/etc/upki/config.toml")
-        upki_cache = Path("/var/cache/upki")
-        if upki_config.is_file():
-            with upki_config.open("rb") as stream:
-                upki_cache = Path(tomllib.load(stream)["cache-dir"])
-            add_copy(bwrap, sandbox_files, upki_config, upki_config)
+        upki_cache = add_etc_snapshots(bwrap, sandbox_files)
 
         for entry in ("/bin/sh", "/usr/bin/env"):
             bwrap.append(["--ro-bind-try", entry, entry])

@@ -1,7 +1,3 @@
-{ config, ... }:
-let
-  mcpModule = config.flake.homeModules.mcp-dbus;
-in
 {
   flake.homeModules.pi-coding-agent =
     {
@@ -21,34 +17,8 @@ in
           internal = true;
         };
 
-      mcpServers = lib.filterAttrs (_: server: server.enable) config.services.mcp-dbus.servers;
-      mcpRegistrations = lib.mapAttrs (_: server: {
-        command = lib.getExe pkgs.mcp-dbus-proxy;
-        args = [
-          "--service"
-          server.busName
-        ];
-        exposure = "direct";
-        timeout = 90;
-      }) mcpServers;
       skillPython = pkgs.python3.withPackages (pythonPackages: [ pythonPackages.pyyaml ]);
-
-      updatePiResources = pkgs.writers.writePython3Bin "pi-update-resources" { } (
-        lib.readFile ./pi-update.py
-      );
-      piUpdate = pkgs.writeShellApplication {
-        name = "pi-update";
-        runtimeInputs = [
-          pkgs.git
-          pkgs.nodejs
-        ];
-        text = ''
-          export PI_UPDATE_PI=${lib.getExe pkgs.pi-coding-agent}
-          exec ${lib.getExe updatePiResources} "$@"
-        '';
-      };
-
-      updateMcpSettings = pkgs.writers.writePython3Bin "update-pi-mcp" { } (lib.readFile ./update-mcp.py);
+      piUpdate = import ./pi-update.nix { inherit pkgs lib; };
 
       rawWrapper =
         pkgs.writers.writePython3Bin "bubble-wrapper"
@@ -61,9 +31,7 @@ in
               [
                 (
                   "MCP_BUS_NAMES = [\n"
-                  + lib.concatMapStrings (server: "    ${builtins.toJSON server.busName},\n") (
-                    lib.attrValues mcpServers
-                  )
+                  + lib.concatMapStrings (name: "    ${builtins.toJSON name},\n") sandbox.mcpBusNames
                   + "]"
                 )
               ]
@@ -167,8 +135,6 @@ in
       };
     in
     {
-      imports = [ mcpModule ];
-
       options.programs.pi-coding-agent.sandbox = {
         clipboardClient = sandboxPackageOption "Clipboard client for the Pi sandbox.";
         gitSigningClient = sandboxPackageOption "Git signing client for the Pi sandbox.";
@@ -187,12 +153,6 @@ in
             skillPython
             portalClients
           ];
-
-          activation.piMcpServers = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            ${lib.getExe updateMcpSettings} \
-              "$HOME/.pi/agent/mcp.json" \
-              ${lib.escapeShellArg (builtins.toJSON mcpRegistrations)}
-          '';
 
           file.".local/share/applications/io.github.pineapplehunter.Pi.desktop".text = ''
             [Desktop Entry]

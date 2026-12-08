@@ -30,7 +30,6 @@ def enroll():
     if origin.endswith('/'):
         raise ValueError('unexpected path before /agent/ws')
 
-    config.pop('host_id', None)
     config.update(host_name=name, origin=origin)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as tmp:

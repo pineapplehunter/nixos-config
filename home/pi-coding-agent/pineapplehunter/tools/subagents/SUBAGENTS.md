@@ -112,7 +112,6 @@ selection.json   # Resolved model/thinking retained for resume
 sessions/        # Native Pi JSONL conversation files
 prompt.md        # Snapshot of the task file only
 response.md
-stdout.log       # Latest-run compatibility copy of task stdout
 tmp/
 ```
 
@@ -183,13 +182,11 @@ It emits `pueue-subagent-exit` with `{success,error}` before shutting down the
 child; the runner requires explicit successful settlement.
 Provider errors, aborts, daemon-check failures, and extension failures cause a
 nonzero runner exit rather than successful completion. The runner validates
-that the extension is loaded and continuously drains JSONL stdout. The launcher
-streams this output (including stderr) into the parent Pueue task's stdout and
-tees it to `stdout.log`, flushing both as bytes arrive. `/pueue-logs` displays
-readable activity from the task's Pueue output, with a raw-output toggle. Pueue
-retains each task's log independently across resumes until cleaned.
-Native sessions and `response.md` remain the result contract; `stdout.log` and
-the final report are latest-run state, not per-task archives.
+that the extension is loaded and continuously drains JSONL stdout. Pueue captures
+the runner's stdout and stderr in the task log. Use `/pueue-logs` for readable
+activity or `pueue log --full TASK_ID` for raw output. Each run has its own
+log until the task is cleaned. The native session can be resumed;
+`response.md` is the latest report.
 
 Those instructions describe overlays, native sessions, private Pueue, changed
 workspace scope, relative changed-file paths, test results, missing-input
@@ -240,18 +237,17 @@ Example for host Codex:
 }
 ```
 
-Use `--profile deep` to select a preset, or omit it to use the default.
-Model and thinking are configured only through presets, not executable flags.
-Parent `PI_MODEL`, `PI_PROVIDER`, `PI_REASONING_LEVEL`, `PI_SESSION_ID`, and
-`PI_SESSION_FILE` are not passed into the child. Missing configuration and unknown presets fail rather than silently
-selecting another model. Launch JSON includes the resolved selection.
-The old single-model config remains readable and appears as `legacy` in the UI;
-it migrates on the first saved UI change.
+For a new launch, use `--profile deep` to select a preset or omit it to use
+`defaultProfile`. Each preset must specify both `model` and `thinkingLevel`;
+there are no separate CLI flags for them. Parent `PI_MODEL`, `PI_PROVIDER`,
+`PI_REASONING_LEVEL`, `PI_SESSION_ID`, and `PI_SESSION_FILE` are not passed into
+the child. Missing configuration and unknown presets cause an error. Launch
+JSON includes the resolved selection.
 
-The resolved model/thinking is stored in `selection.json`. Queued workers read
-that snapshot. Resume reuses it unless `--profile` is supplied. Older sessions
-without that file use the current default. Changes to presets affect new launches, not queued workers
-or existing resumed selections.
+The launcher saves the resolved model and thinking level in `selection.json`.
+Queued workers require that file and use it even if presets change. To resume,
+select an explicit preset with `--profile` or reuse the saved selection. A
+resume without `--profile` fails if the saved selection is missing.
 
 The UI lists only models Pi reports available through configured credentials
 in the current parent; quota and service availability are not checked.

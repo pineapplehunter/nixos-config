@@ -268,25 +268,16 @@ function fastDirectory() {
         const models = record(JSON.parse(body + decoder.decode()))?.models;
         if (!Array.isArray(models)) return { capability: "unknown" };
         const tiers = new Map<string, Capability>();
-        for (const value of list(models)) {
+        for (const value of models) {
           const entry = record(value);
           const id = entry?.slug;
           if (typeof id !== "string" || !id.trim() || tiers.has(id))
             return { capability: "unknown" };
-          const modern = entry?.service_tiers;
-          const legacy = entry?.additional_speed_tiers;
-          const valid = (value: unknown, predicate: (item: unknown) => boolean) =>
-            value === undefined || (Array.isArray(value) && list(value).every(predicate));
-          const advertised =
-            (modern !== undefined || legacy !== undefined) &&
-            valid(modern, (tier) => typeof record(tier)?.id === "string") &&
-            valid(legacy, (tier) => typeof tier === "string");
-          const priority =
-            advertised &&
-            (list(modern).some((tier) => record(tier)?.id === "priority") ||
-              list(legacy).includes("fast"));
-          const capability = !advertised ? "unknown" : priority ? "supported" : "unsupported";
-          tiers.set(id, capability);
+          const advertised = entry?.service_tiers;
+          const tierIds = Array.isArray(advertised) ? advertised.map((tier) => record(tier)?.id) : undefined;
+          tiers.set(id, tierIds?.every((tier) => typeof tier === "string")
+            ? tierIds.includes("priority") ? "supported" : "unsupported"
+            : "unknown");
         }
         bounded.throwIfAborted();
         entry = { fingerprint, expires: Date.now() + 5 * 60_000, tiers };
@@ -479,7 +470,7 @@ export function broker(
         const models = catalog
           .getModels(UPSTREAM)
           .map(({ headers, baseUrl, compat, ...model }) => model);
-        return json(res, 200, { ready: available.length > 0, routes: available, models, warning });
+        return json(res, 200, { routes: available, models, warning });
       }
       if (req.method !== "POST") return json(res, 404, { error: "Unknown operation." });
       if (req.url === "/v1/search") {
@@ -833,10 +824,7 @@ export function broker(
               },
             );
       };
-      const statusEvents = req.headers["x-pi-codex-status-events"] === "1";
-      res.writeHead(200, { "Content-Type": "application/x-ndjson",
-        ...(statusEvents ? { "X-Pi-Codex-Status-Events": "1" } : {}),
-      });
+      res.writeHead(200, { "Content-Type": "application/x-ndjson" });
       res.flushHeaders();
       let workFast: FastSupport | undefined;
       const send = async (selected: Account, capability: FastSupport | undefined) => {
@@ -846,7 +834,7 @@ export function broker(
         const secrets: string[] = [];
         for await (const event of await streamFor(selected, capability, async (status) => {
           upstreamStatus = status;
-          if (statusEvents && !signal.aborted && !res.destroyed &&
+          if (!signal.aborted && !res.destroyed &&
               !res.write(JSON.stringify({ type: "codex-status", status }) + "\n")) {
             await once(res, "drain", { signal });
           }
@@ -871,10 +859,8 @@ export function broker(
               fastError = fastUnavailable("work", verified.capability, model);
             }
           }
-          if (!started && req.headers["x-pi-codex-route-events"] === "1") {
-            if (!res.write(JSON.stringify({ type: "codex-account", account: selected }) + "\n")) {
-              await once(res, "drain", { signal });
-            }
+          if (!started && !res.write(JSON.stringify({ type: "codex-account", account: selected }) + "\n")) {
+            await once(res, "drain", { signal });
           }
           const field =
             event.type === "done" ? "message" : event.type === "error" ? "error" : "partial";

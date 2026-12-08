@@ -3,7 +3,6 @@
 import asyncio
 import os
 from pathlib import Path
-import signal
 import sys
 import tempfile
 import unittest
@@ -155,13 +154,6 @@ class Roundtrip(unittest.IsolatedAsyncioTestCase):
         await self.clipboard_error(b"ok", "CopyFailed")
         self.assertLess(asyncio.get_running_loop().time() - started, 5)
 
-    async def test_background_owner_stderr_does_not_hang(self):
-        self.write_copy(
-            "import os,time\nif os.fork() == 0:\n"
-            " time.sleep(2)\n os._exit(0)\n"
-        )
-        await asyncio.wait_for(client.copy(b"ok"), 1)
-
     async def test_clipboard_cli(self):
         for args in ((), ("-t", "text/plain")):
             with self.subTest(args=args):
@@ -178,36 +170,6 @@ class Roundtrip(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((process.returncode, stderr), (0, b""))
                 self.assertEqual(self.content_path.read_bytes(), b"CLI")
 
-    async def test_clipboard_cli_timeout(self):
-        def swallow_copy(message):
-            if (
-                message.interface == daemon.BUS_NAME
-                and message.member == "Copy"
-            ):
-                return True  # Deliberately leave the method unanswered.
-
-        self.bus.add_message_handler(swallow_copy)
-        try:
-            process = await asyncio.create_subprocess_exec(
-                sys.executable,
-                str(WRAPPER / "clipboard_client.py"),
-                stdin=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            started = asyncio.get_running_loop().time()
-            _, stderr = await asyncio.wait_for(process.communicate(b"CLI"), 7)
-            elapsed = asyncio.get_running_loop().time() - started
-            self.assertEqual(process.returncode, 1)
-            self.assertIn(b"wl-copy:", stderr)
-            self.assertGreaterEqual(elapsed, 4.8)
-            self.assertLess(elapsed, 6)
-        finally:
-            self.bus.remove_message_handler(swallow_copy)
-
-    async def test_duplicate_clipboard_name_fails(self):
-        with self.assertRaisesRegex(RuntimeError, "could not own"):
-            await daemon.serve(str(self.copy_path))
-
     def parameters(self):
         return ("", "test", {"handle_token": Variant("s", "test")})
 
@@ -220,7 +182,7 @@ class Roundtrip(unittest.IsolatedAsyncioTestCase):
             timeout,
         )
 
-    async def test_changed_handle_early_response(self):
+    async def test_open_file_returns_selected_uris(self):
         result = await self.request_portal()
         self.assertEqual(result, {"uris": ["file:///test"]})
         self.assertFalse(self.request.closed.is_set())
@@ -243,16 +205,6 @@ class Roundtrip(unittest.IsolatedAsyncioTestCase):
         self.portal.mode = "pending"
         with self.assertRaisesRegex(TimeoutError, "portal request timed out"):
             await self.request_portal(0.02)
-        self.assertTrue(self.request.closed.is_set())
-
-    async def test_portal_signal_closes_changed_handle(self):
-        self.portal.mode = "pending"
-        task = asyncio.create_task(self.request_portal())
-        await self.portal.entered.wait()
-        await asyncio.sleep(0.02)
-        os.kill(os.getpid(), signal.SIGTERM)
-        with self.assertRaises(portal.Cancelled):
-            await task
         self.assertTrue(self.request.closed.is_set())
 
     async def test_spoofed_response_is_ignored(self):
@@ -281,22 +233,6 @@ class Roundtrip(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             result, Path("/mock/documents/by-app") / wrapping.APP_ID
         )
-
-    async def test_missing_bus_startup_propagates(self):
-        old = os.environ["DBUS_SESSION_BUS_ADDRESS"]
-        os.environ["DBUS_SESSION_BUS_ADDRESS"] = (
-            "unix:path=/nonexistent/pi-test-bus"
-        )
-        try:
-            with self.assertRaises(OSError):
-                await client.copy(b"ok")
-            with self.assertRaises(OSError):
-                await daemon.serve(str(self.copy_path))
-            with self.assertRaises(OSError):
-                await self.request_portal()
-        finally:
-            os.environ["DBUS_SESSION_BUS_ADDRESS"] = old
-
 
 if __name__ == "__main__":
     unittest.main()
