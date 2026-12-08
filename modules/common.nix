@@ -277,14 +277,13 @@ in
             generateAtRuntime = true;
           };
           # Let mandb read gzipped pages in-process instead of forking gzip for each lookup.
+          # Drop this override once nixpkgs enables zlib and includes the fix below.
           man-db.package = pkgs.man-db.overrideAttrs (old: {
             buildInputs = old.buildInputs ++ [ pkgs.zlib ];
             patches = old.patches ++ [
-              # man-db!25: preserve unterminated final lines in the zlib reader.
-              (pkgs.fetchpatch2 {
-                url = "https://gitlab.com/man-db/man-db/-/commit/81b381d0aff8fb3e033e4200ea52ac856d513351.patch";
-                hash = "sha256-6Z3jNt8mytupllRHZjqzG/yv6zBmT8dVy5t86/cr/VM=";
-              })
+              # Preserve unterminated final lines in the zlib reader:
+              # https://gitlab.com/man-db/man-db/-/merge_requests/25
+              ../overlay/patches/man-db-unterminated-line.patch
             ];
           });
         };
