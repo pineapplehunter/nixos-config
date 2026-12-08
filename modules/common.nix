@@ -279,7 +279,13 @@ in
           # Let mandb read gzipped pages in-process instead of forking gzip for each lookup.
           man-db.package = pkgs.man-db.overrideAttrs (old: {
             buildInputs = old.buildInputs ++ [ pkgs.zlib ];
-            patches = old.patches ++ [ ../overlay/patches/man-db-unterminated-line.patch ];
+            patches = old.patches ++ [
+              # man-db!25: preserve unterminated final lines in the zlib reader.
+              (pkgs.fetchpatch2 {
+                url = "https://gitlab.com/man-db/man-db/-/commit/81b381d0aff8fb3e033e4200ea52ac856d513351.patch";
+                hash = "sha256-6Z3jNt8mytupllRHZjqzG/yv6zBmT8dVy5t86/cr/VM=";
+              })
+            ];
           });
         };
       };
