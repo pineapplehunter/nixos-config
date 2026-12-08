@@ -24,6 +24,7 @@ SUBAGENT_RUNNER = (
 PINNED_EXTENSIONS = ("pueue-tool", "subagent-pueue")
 CODEX_HOST = "codex-host"
 CODEX_SOCKET_ENV = "PI_CODEX_HOST_SOCKET"
+CODEX_FAST_ENV = "PI_CODEX_HOST_FAST"
 CODEX_SOCKET = Path("/run/pi-codex-host/broker.sock")
 CHILD_INSTRUCTIONS = """You are a subagent of the parent Pi agent.
 Your working directory is a caller-prepared, possibly incomplete workspace
@@ -124,8 +125,18 @@ def defaults(options, state, agent_source):
 def validate_codex_handoff(options, agent_source):
     provider = options.model.split("/", 1)[0]
     options.codex_host = provider == CODEX_HOST
-    if options.run and options.codex_handoff != options.codex_host:
-        raise ValueError("Queued Codex handoff does not match the preset")
+    if options.run:
+        if options.codex_handoff != options.codex_host or (
+            options.codex_fast and not options.codex_host
+        ):
+            raise ValueError("Queued Codex handoff does not match the preset")
+    else:
+        # Pueue's daemon may have started before the parent toggled /fast.
+        setting = os.environ.get(CODEX_FAST_ENV, "")
+        if options.codex_host and re.fullmatch(
+            r"on|\d{4}-\d{2}-\d{2}", setting
+        ):
+            options.codex_fast = setting
     if not options.codex_host:
         return
     # The stock parent wrapper exports this exact capability. Never resolve a
@@ -195,7 +206,7 @@ def sandbox_command(options, state, agent_source):
     unset = {
         "PUEUE_CONFIG_PATH", "PI_PUEUE_NOTIFY_DIR", "PI_SESSION_ID",
         "PI_SESSION_FILE", "PI_PROVIDER", "PI_MODEL", "PI_REASONING_LEVEL",
-        CODEX_SOCKET_ENV, "DBUS_SESSION_BUS_ADDRESS",
+        CODEX_SOCKET_ENV, CODEX_FAST_ENV, "DBUS_SESSION_BUS_ADDRESS",
     }
     unset.update(key for key in os.environ if key.startswith("PI_CODEX_"))
     if options.codex_host:
@@ -249,6 +260,8 @@ def sandbox_command(options, state, agent_source):
         environment["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={ticket}"
     if options.codex_host:
         environment[CODEX_SOCKET_ENV] = str(CODEX_SOCKET)
+        if options.codex_fast:
+            environment[CODEX_FAST_ENV] = options.codex_fast
         bwrap.append(["--ro-bind", str(CODEX_SOCKET), str(CODEX_SOCKET)])
         # stdin is /dev/null in run_child: cover the global route with an
         # empty regular file without reading or modifying the parent default.
@@ -369,13 +382,16 @@ def parser():
     internal.add_argument(
         "--codex-handoff", action="store_true", help=argparse.SUPPRESS,
     )
+    internal.add_argument(
+        "--codex-fast", help=argparse.SUPPRESS,
+    )
     return cli
 
 
 def main():
     options = parser().parse_args()
-    if options.codex_handoff and not options.run:
-        raise ValueError("--codex-handoff is only for queued workers")
+    if (options.codex_handoff or options.codex_fast) and not options.run:
+        raise ValueError("Codex handoff flags are only for queued workers")
     os.umask(0o077)
     options.directory = str(Path(options.directory).resolve(strict=True))
     if not Path(options.directory).is_dir():
@@ -461,6 +477,8 @@ def main():
         ]
         if options.codex_host:
             command.append("--codex-handoff")
+        if options.codex_fast:
+            command.append(f"--codex-fast={options.codex_fast}")
         if options.context:
             command.append(f"--context={options.context}")
         if options.no_inherit_resources:

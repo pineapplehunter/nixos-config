@@ -72,6 +72,12 @@ restore the **child's own** route from its native history. Mounting only the
 socket inode means a running worker may lose access if the host replaces the
 socket; resume from a fresh parent sandbox if needed.
 
+Each launch or resume snapshots the parent's Fast preference at submission.
+The child checks its own model and route and stays on standard speed if Fast
+can't be verified. A dated `/fast default YYYY-MM-DD` keeps its expiry in the
+child. Turning Fast off with `/fast` in the parent also opts out its future
+children for that session. Other providers are unaffected.
+
 No presets are rewritten. To resume with a different model, configure it in
 `/subagents` and supply `--profile <preset>`.
 

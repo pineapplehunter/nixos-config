@@ -120,6 +120,8 @@ class CodexHandoffTest(unittest.TestCase):
                           zip(mounts, mounts[1:], mounts[2:])
                           if flag == "--setenv"]
                 self.assertIn(("PI_CODEX_HOST_SOCKET", broker), setenv)
+                self.assertNotIn(self.launcher.CODEX_FAST_ENV,
+                                 dict(setenv))
                 self.assertIn(("NIX_REMOTE", "daemon"), setenv)
                 nix_socket = mounts.index("/nix/var/nix/daemon-socket")
                 self.assertEqual(mounts[nix_socket-2:nix_socket], [
@@ -140,10 +142,14 @@ class CodexHandoffTest(unittest.TestCase):
     def test_other_preset_does_not_get_socket_or_provider(self):
         self.preset.write_text('{"model":"openai-codex/fixture"}')
         options = self.options("--no-inherit-resources")
-        self.launcher.validate_codex_handoff(options, self.agent)
-        args = self.launcher.sandbox_command(
-            options, self.launcher.STATE_ROOT, self.agent,
-        )
+        fast_env = self.launcher.CODEX_FAST_ENV
+        with patch.dict(os.environ, {fast_env: "on"}):
+            self.launcher.validate_codex_handoff(options, self.agent)
+            args = self.launcher.sandbox_command(
+                options, self.launcher.STATE_ROOT, self.agent,
+            )
+        self.assertIn(("--unsetenv", fast_env), zip(args, args[1:]))
+        self.assertNotIn(("--setenv", fast_env), zip(args, args[1:]))
         self.assertNotIn(str(self.launcher.CODEX_SOCKET), args)
         self.assertNotIn(str(self.codex_extension), args)
         self.assertNotIn(str(self.default), args)
@@ -208,7 +214,10 @@ class CodexHandoffTest(unittest.TestCase):
 
     def test_queue_handoff_checked_again_in_worker(self):
         initial_preset = self.preset.read_bytes()
+        fast_env = self.launcher.CODEX_FAST_ENV
+        expiry = "2099-01-01"
         with (
+            patch.dict(os.environ, {fast_env: expiry}),
             patch.object(sys, "argv", [*self.cli, "--no-inherit-resources"]),
             contextlib.redirect_stdout(io.StringIO()) as output,
             patch.object(self.launcher.subprocess, "run", side_effect=[
@@ -222,6 +231,7 @@ class CodexHandoffTest(unittest.TestCase):
         queued = pueue.call_args.args[0]
         command = queued[queued.index("--") + 1:]
         self.assertIn("--codex-handoff", command)
+        self.assertIn(f"--codex-fast={expiry}", command)
         self.assertIn("--no-inherit-resources", command)
         self.assertNotIn(str(self.launcher.CODEX_SOCKET), command)
         selection = Path(result["state_directory"]) / "selection.json"
@@ -232,9 +242,16 @@ class CodexHandoffTest(unittest.TestCase):
         with (
             patch.object(sys, "argv", command),
             patch.object(self.launcher, "run_child", return_value=0) as child,
+            patch.dict(os.environ, {fast_env: "on"}),
         ):
             self.assertEqual(self.launcher.main(), 0)
             self.assertEqual(child.call_args.args[0].model, result["model"])
+            args = self.launcher.sandbox_command(*child.call_args.args)
+            self.assertIn(("--setenv", fast_env, expiry),
+                          zip(args, args[1:], args[2:]))
+            command.remove(f"--codex-fast={expiry}")
+            self.assertEqual(self.launcher.main(), 0)
+            self.assertIsNone(child.call_args.args[0].codex_fast)
             child.reset_mock()
             with patch.dict(os.environ, {"PI_CODEX_HOST_SOCKET": ""}):
                 with self.assertRaisesRegex(ValueError, "parent Pi wrapper"):
