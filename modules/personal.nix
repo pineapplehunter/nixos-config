@@ -6,10 +6,7 @@
     in
     {
       environment.systemPackages = [
-        pkgs.blender
-        pkgs.jujutsu
         pkgs.nautilus-thumbnailer-stl
-        pkgs.orca-slicer
         flatpak-chrome-alias
       ];
     };

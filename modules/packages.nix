@@ -72,7 +72,6 @@
 
           # other
           gnome-firmware
-          # orca-slicer
           udisks2
           nautilus-open-any-terminal
           nautilus-python
