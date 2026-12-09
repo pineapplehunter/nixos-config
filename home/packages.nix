@@ -25,7 +25,6 @@
         with pkgs;
         [
           age
-          age-plugin-tpm
           age-plugin-yubikey
           difftastic
           dig
