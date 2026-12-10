@@ -43,7 +43,11 @@ def test_descendant_cleanup_after_leader_exits(tmp_path):
             "if os.fork() == 0:\n"
             "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
             "    os.close(1)\n"
-            "    Path(sys.argv[1]).write_text(str(os.getpid()))\n"
+            # Publish the PID only after the file is fully written.
+            "    ready = Path(sys.argv[1])\n"
+            "    pending = ready.with_suffix('.tmp')\n"
+            "    pending.write_text(str(os.getpid()))\n"
+            "    pending.replace(ready)\n"
             "time.sleep(30)\n"
         )
         process = await asyncio.create_subprocess_exec(
