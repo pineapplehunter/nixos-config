@@ -125,14 +125,6 @@ in
       ];
 
       boot.loader.raspberry-pi.bootloader = "kernel";
-      boot.kernelPatches = [
-        {
-          # Newer arm64 UAPI headers use __u128 when building resolve_btfids.
-          # Drop once the Pi kernel includes upstream commit 10a47fb67340.
-          name = "tools-arm64-int128";
-          patch = ./tools-arm64-int128.patch;
-        }
-      ];
 
       # This is identical to what nixos installer does in
       # (modulesPash + "profiles/installation-device.nix")
