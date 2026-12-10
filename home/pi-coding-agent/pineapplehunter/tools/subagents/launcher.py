@@ -17,6 +17,7 @@ import uuid
 THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
 STATE_ROOT = Path("/tmp/pi-subagent-state")
 NIX_DAEMON_DIR = "/nix/var/nix/daemon-socket"
+SHARED_DIRECTORY = "/run/pi-shared"
 SUBAGENT_RUNNER = (
     "@SUBAGENT_RUNNER@"
     "/bin/pi-subagent-runner"
@@ -237,6 +238,9 @@ def sandbox_command(options, state, agent_source):
         ["--ro-bind", str(state / "prompt.md"), "/run/pi-subagent/prompt.md"],
         ["--bind", str(state / "response.md"), "/run/pi-subagent/response.md"],
     ])
+    if (not options.no_inherit_resources
+            and Path(SHARED_DIRECTORY).is_dir()):
+        bwrap.append(["--bind", SHARED_DIRECTORY, SHARED_DIRECTORY])
     # Match the parent's UPKI setup; the host remains the only cache writer.
     upki_config = Path("/etc/upki/config.toml")
     upki_cache = Path("/var/cache/upki")
@@ -361,7 +365,8 @@ def parser():
     cli.add_argument(
         "--no-inherit-resources",
         action="store_true",
-        help="Skip extension/skill discovery; keep Pueue and preset Codex",
+        help="Skip extension/skill discovery and the shared workspace mount; "
+             "keep Pueue and preset Codex",
     )
     internal = cli.add_argument_group("internal arguments")
     internal.add_argument(

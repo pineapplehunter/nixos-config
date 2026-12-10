@@ -26,6 +26,7 @@ APP_ID = "io.github.pineapplehunter.Pi"
 PORTAL = "org.freedesktop.portal.Desktop"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
 MCP_BUS_NAMES = ()  # configured by Home Manager
+SHARED_DIRECTORY = "/run/pi-shared"
 
 
 def fail(message: str) -> NoReturn:
@@ -101,6 +102,25 @@ def add_bind(
     destination: Path | str,
 ) -> None:
     args.append([option, str(source), str(destination)])
+
+
+def prepare_shared_directory(home: Path) -> Path:
+    directory = home / ".local/share/pi-shared"
+    try:
+        directory.mkdir(mode=0o700, parents=True)
+    except FileExistsError:
+        if not directory.is_dir():
+            raise
+    else:
+        with (directory / "AGENTS.md").open("x", encoding="utf-8") as index:
+            index.write(
+                "# Common workspace\n\n"
+                "Shared docs, source checkouts, and other reusable files.\n"
+                "Add, organize, or remove files as needed, and keep this "
+                "index up to date.\n\n"
+                "No resources listed yet.\n"
+            )
+    return directory
 
 
 def add_copy(
@@ -605,6 +625,8 @@ def main() -> int:
         if upki_cache.is_dir():
             add_bind(bwrap, "--ro-bind", upki_cache, upki_cache)
         bwrap.extend(extra_binds)
+        add_bind(bwrap, "--bind", prepare_shared_directory(home),
+                 SHARED_DIRECTORY)
         protect_ticket_config(bwrap, home)
         info_read, info_write = os.pipe()
         block_read, block_write = os.pipe()

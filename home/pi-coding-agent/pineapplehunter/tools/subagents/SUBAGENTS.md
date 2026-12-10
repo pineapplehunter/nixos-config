@@ -14,11 +14,12 @@ name using the inherited parent PATH. There is no CLI-specific wrapper.
 Run `pi-update` before launching subagents. The workflow skill is in
 `skills/personal/subagents/SKILL.md` in the Pi-managed `pi-customizations` package.
 
-## Optional extension/skill isolation
+## Optional resource isolation
 
 By default, children load the parent's configured/discovered extensions and
-skills. **Do not use `--no-inherit-resources` by default.** Use it only when an
-inherited tool, extension, or skill would interfere with the objective—for
+skills and inherit the writable `/run/pi-shared` mount when available.
+**Do not use `--no-inherit-resources` by default.** Use it when an inherited
+tool, extension, skill, or shared file would interfere with the objective—for
 example, to test Pi's tools in isolation or review a skill without loading it
 first:
 
@@ -40,8 +41,8 @@ Built-in tool selection, authentication, model/thinking settings, project
 instructions, prompts, and themes are unchanged. Pi's built-in inline helpers
 (such as its `llama` command) can still load; the flags suppress discovered and
 configured resources, not those built-ins. Configured packages are still
-resolved by Pi; this is resource-loading suppression, not package removal or a
-filesystem/credential security boundary. Except for the explicit extensions
+resolved by Pi. This flag suppresses discovery and omits the shared workspace
+mount; it is not package removal or a filesystem/credential security boundary. Except for the explicit extensions
 above, custom tools/providers supplied by extensions are unavailable in this
 mode; use normal inheritance if needed.
 
@@ -139,9 +140,9 @@ Networking and environment/PATH are inherited. The supplied project is trusted b
 
 `~/.pi` and any custom agent directory outside it are writable `--tmp-overlay`
 mounts. Existing settings/auth and package files remain available. Extensions
-and skills load normally unless `--no-inherit-resources` is supplied; this flag
-changes discovery, not the mounts. Upper-layer changes vanish on exit and never
-modify the parent.
+and skills load normally unless `--no-inherit-resources` is supplied. Upper-layer
+changes vanish on exit and never modify the parent. In contrast, changes in
+`/run/pi-shared` are shared immediately and persist across launches.
 Nix-store symlink targets remain immutable unless copied into the writable
 resource overlay. Parent session directories are hidden with tmpfs, and only
 child session storage is bound persistently. The launcher explicitly unsets

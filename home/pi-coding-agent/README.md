@@ -77,6 +77,20 @@ private adapter owns subagent completion/formatting and settlement shutdown;
 the runner requires both `/pueue-notifications` and `/subagent-pueue-status`
 before submitting the prompt and validates `pueue-subagent-exit` success/error.
 
+## Common workspace
+
+Every wrapped Pi session mounts the same per-user host directory,
+`~/.local/share/pi-shared`, read/write at `/run/pi-shared`. This does not change
+the project's working directory. The launcher starts an `AGENTS.md` index
+when it first creates the directory; it never rewrites the index or restores
+deleted files. Agents manage the index and all other files. The global
+`AGENTS.md` points agents to the shared index.
+
+Subagents inherit the live mount unless started with `--no-inherit-resources`.
+Changes persist across launches on the same host; the directory is not synced
+to other machines. Do not store credentials or files meant to stay private to
+one project. Unwrapped Pi does not create the mount.
+
 ## Wrapper flags
 
 By default, `pi` makes the nearest Git checkout writable inside the sandbox.

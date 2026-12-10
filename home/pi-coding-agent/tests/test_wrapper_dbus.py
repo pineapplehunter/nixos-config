@@ -19,6 +19,22 @@ import portal_client as portal  # noqa: E402
 import wrapping  # noqa: E402
 
 
+class SharedDirectoryTest(unittest.TestCase):
+    def test_seeds_index_only_when_creating_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            workspace = wrapping.prepare_shared_directory(home)
+            self.assertEqual(workspace, home / ".local/share/pi-shared")
+            index = workspace / "AGENTS.md"
+            self.assertTrue(index.read_text().startswith("# Common workspace"))
+            index.write_text("Agent-managed index\n")
+            self.assertEqual(wrapping.prepare_shared_directory(home), workspace)
+            self.assertEqual(index.read_text(), "Agent-managed index\n")
+            index.unlink()
+            wrapping.prepare_shared_directory(home)
+            self.assertFalse(index.exists())
+
+
 class HostConfigProtection(unittest.TestCase):
     def test_refuses_binds_exposing_ticket_signer_directory(self):
         with tempfile.TemporaryDirectory() as tmp:

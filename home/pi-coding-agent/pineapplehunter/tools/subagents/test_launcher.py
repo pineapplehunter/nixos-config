@@ -153,6 +153,21 @@ class CodexHandoffTest(unittest.TestCase):
         self.assertNotIn(str(self.default), args)
         self.assertIn("openai-codex/fixture", args)
 
+    def test_inherits_writable_shared_directory_unless_opted_out(self):
+        shared = self.workspace.parent / "pi-shared"
+        shared.mkdir()
+        mount = ("--bind", str(shared), str(shared))
+        with patch.object(self.launcher, "SHARED_DIRECTORY", str(shared)):
+            for flags in ((), ("--no-inherit-resources",)):
+                options = self.options(*flags)
+                self.launcher.validate_codex_handoff(options, self.agent)
+                args = self.launcher.sandbox_command(
+                    options, self.launcher.STATE_ROOT, self.agent,
+                )
+                self.assertEqual(
+                    mount in zip(args, args[1:], args[2:]), not flags,
+                )
+
     def test_rebinds_parent_nix_proxy_at_standard_path(self):
         daemon_dir = str(self.nix_socket.parent)
         options = self.options()
