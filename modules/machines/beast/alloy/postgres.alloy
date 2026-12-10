@@ -1,0 +1,3 @@
+prometheus.exporter.postgres "postgres" {
+	data_source_names = [sys.env("ALLOY_POSTGRES_DSN")]
+}

@@ -95,7 +95,7 @@ loki.relabel "journal" {
 
 	rule {
 		target_label = "instance"
-		replacement  = "alloy-beast"
+		replacement  = "alloy-" + constants.hostname
 	}
 }
 
@@ -139,8 +139,4 @@ prometheus.exporter.unix "integrations_node_exporter" {
 	netdev {
 		device_exclude = "^(veth.*|cali.*|[a-f0-9]{15})$"
 	}
-}
-
-prometheus.exporter.postgres "postgres" {
-	data_source_names = [sys.env("ALLOY_POSTGRES_DSN")]
 }

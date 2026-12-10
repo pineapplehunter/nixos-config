@@ -21,6 +21,7 @@ in
           os-mods.common
           os-mods.ssh-authorized-keys
           os-mods.rpi5-garage
+          ../../alloy
           # Hardware configuration
           pi-mods.raspberry-pi-5.base
           pi-mods.raspberry-pi-5.page-size-16k
@@ -69,6 +70,8 @@ in
       };
 
       services = {
+        alloy.extraFlags = [ "--server.http.listen-addr=100.120.80.18:12345" ];
+
         tailscale = {
           enable = true;
           useRoutingFeatures = "both";
