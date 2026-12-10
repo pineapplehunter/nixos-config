@@ -24,6 +24,7 @@ in
         os-mods.beast-hardware
         os-mods.beast-immich-related
         os-mods.ssh-authorized-keys
+        ./alloy.nix
         ./firewall/nextcloud.nix
         ./firewall/switchbot-exporter.nix
       ];

@@ -1,0 +1,146 @@
+logging {
+	level  = "info"
+	format = "json"
+}
+
+loki.write "default" {
+	endpoint {
+		url = "http://100.110.128.1:3100/loki/api/v1/push"
+	}
+}
+
+discovery.docker "docker" {
+	host             = "unix:///var/run/docker.sock"
+	refresh_interval = "5s"
+}
+
+discovery.relabel "docker" {
+	targets = []
+
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_log_stream"]
+		target_label  = "log_stream"
+	}
+
+	rule {
+		source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+		target_label  = "service"
+	}
+}
+
+loki.source.docker "docker" {
+	host             = "unix:///var/run/docker.sock"
+	targets          = discovery.docker.docker.targets
+	forward_to       = [loki.write.default.receiver]
+	relabel_rules    = discovery.relabel.docker.rules
+	refresh_interval = "5s"
+}
+
+loki.process "caddy" {
+	forward_to = [loki.write.default.receiver]
+
+	stage.json {
+		expressions = {
+			duration     = "duration",
+			request      = "request",
+			resp_headers = "resp_headers",
+			size         = "size",
+			status       = "status",
+		}
+	}
+
+	stage.timestamp {
+		source = "ts"
+		format = "RFC3339"
+	}
+}
+
+loki.source.file "caddy" {
+	targets = [{
+		__address__ = "localhost",
+		__path__    = "/var/log/caddy/*.log",
+		job         = "caddy",
+		service     = "caddy",
+	}]
+	forward_to = [loki.process.caddy.receiver]
+
+	file_match {
+		enabled = true
+	}
+}
+
+loki.relabel "journal" {
+	forward_to = []
+
+	rule {
+		source_labels = ["__journal__systemd_unit"]
+		target_label  = "unit"
+	}
+
+	rule {
+		source_labels = ["__journal_priority_keyword"]
+		target_label  = "priority"
+	}
+
+	rule {
+		source_labels = ["__journal__hostname"]
+		target_label  = "hostname"
+	}
+
+	rule {
+		target_label = "instance"
+		replacement  = "alloy-beast"
+	}
+}
+
+loki.source.journal "host" {
+	path          = "/var/log/journal"
+	max_age       = "12h"
+	relabel_rules = loki.relabel.journal.rules
+	labels        = {job = "systemd-journal"}
+	forward_to    = [loki.process.journal.receiver]
+}
+
+loki.process "journal" {
+	stage.match {
+		selector = `{unit=~"systemd-logind.service|systemd-tmpfiles-clean.service|cron.service"}`
+		action   = "drop"
+	}
+
+	stage.labels {
+		values = {
+			level = "priority",
+		}
+	}
+
+	forward_to = [loki.write.default.receiver]
+}
+
+prometheus.exporter.unix "integrations_node_exporter" {
+	disable_collectors = ["ipvs", "infiniband", "xfs", "zfs"]
+	enable_collectors  = ["meminfo"]
+
+	filesystem {
+		fs_types_exclude     = "^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nfs|nfs4|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$"
+		mount_points_exclude = "^/(dev|proc|run/credentials/.+|sys|var/lib/docker/.+)($|/)"
+		mount_timeout        = "5s"
+	}
+
+	netclass {
+		ignored_devices = "^(veth.*|cali.*|[a-f0-9]{15})$"
+	}
+
+	netdev {
+		device_exclude = "^(veth.*|cali.*|[a-f0-9]{15})$"
+	}
+}
+
+prometheus.exporter.postgres "postgres" {
+	data_source_names = [sys.env("ALLOY_POSTGRES_DSN")]
+}
