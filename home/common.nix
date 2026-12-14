@@ -166,6 +166,7 @@ in
       services = {
         flatpak-repo.enable = isLinux;
         flatpak-update.enable = isLinux;
+        zotero-agent.enable = lib.mkDefault isLinux;
 
         pueue = {
           enable = isLinux;
