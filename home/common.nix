@@ -64,6 +64,7 @@ in
           mods.shell-config
           mods.ssh
           mods.zellij
+          mods.zotero-agent
           inputs.sops-nix.homeManagerModules.sops
           inputs.nix-index-database.homeModules.default
         ];

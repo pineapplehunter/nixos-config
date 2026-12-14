@@ -91,6 +91,7 @@ in
     ./soict-watch/default.nix
     ./ssh.nix
     ./zellij.nix
+    ./zotero-agent.nix
   ];
 
   flake.homeConfigurations = configurations;

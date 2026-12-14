@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "zotero-agent"
+version = "0.1.0"
+description = "Read-only Zotero Desktop MCP server with attachment sharing"
+requires-python = ">=3.14"
+dependencies = [
+  "dbus-next>=0.2.3,<1",
+  "httpx>=0.28,<1",
+  "mcp>=2.3,<3",
+  "pydantic>=2.11,<3",
+]
+
+[project.scripts]
+zotero-agent-mcp = "zotero_agent.server:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
