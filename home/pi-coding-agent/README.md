@@ -61,6 +61,30 @@ repository README covers portability, package ownership, and vendored skills.
 The host MCP merge still uses `update-mcp.py` and remains independent of
 customization updates.
 
+## Host MCP defaults
+
+Only `notifications` connects by default, with direct tool exposure. Other
+installed host servers appear in `/mcp` but stay disconnected until enabled.
+Their tools use deferred exposure: discover them through `tool_search` or
+call them from codemode. Home Manager adds `+codemode` without replacing the
+rest of your default tool selection.
+
+To opt in for a trusted project, use **Enable in this project** in `/mcp`, or
+add to its `.pi/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "radicale-agent": { "enabled": true }
+  }
+}
+```
+
+Project overrides survive Home Manager switches. To set different home-wide
+defaults for the managed servers, use `programs.pi-coding-agent.mcp.defaultServers`.
+These settings control Pi's connections and tool exposure, not the sandbox's
+D-Bus permissions.
+
 ## Private Pueue lifecycle
 
 The wrapper directly executes Pi; it does not start Pueue or install a static

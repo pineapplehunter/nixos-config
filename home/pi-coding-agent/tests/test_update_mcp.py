@@ -26,8 +26,34 @@ class UpdateMcpTests(unittest.TestCase):
             update(path, {})
             assert json.loads(path.read_text())["mcpServers"] == {"other": unrelated}
 
+    def test_enable_codemode_without_replacing_settings_or_tools(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "mcp.json"
+            prefs = path.with_name("settings.json")
+            prefs.write_text(json.dumps({
+                "theme": "dark", "defaultTools": ["read", "+ls"],
+            }))
+            servers = {"host": {
+                "command": "bridge", "enabled": False, "exposure": "deferred",
+            }}
+            for _ in range(2):
+                update(path, servers)
+            assert json.loads(prefs.read_text()) == {
+                "theme": "dark",
+                "defaultTools": ["read", "+ls", "+codemode"],
+            }
+            assert json.loads(path.read_text())["mcpServers"] == servers
+
+    def test_explicitly_empty_tool_selection_enables_only_codemode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "mcp.json"
+            prefs = path.with_name("settings.json")
+            prefs.write_text('{"defaultTools": []}')
+            update(path, {})
+            assert json.loads(prefs.read_text())["defaultTools"] == ["codemode"]
+
     def test_symlink_inputs_cannot_copy_host_secrets(self):
-        for name in ["mcp.json", ".host-mcp-servers.json"]:
+        for name in ["mcp.json", ".host-mcp-servers.json", "settings.json"]:
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 secret = root / "secret.json"

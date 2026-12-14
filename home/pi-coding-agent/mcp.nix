@@ -12,19 +12,36 @@ in
     }:
     let
       servers = lib.filterAttrs (_: server: server.enable) config.services.mcp-dbus.servers;
-      registrations = lib.mapAttrs (_: server: {
-        command = lib.getExe pkgs.mcp-dbus-proxy;
-        args = [
-          "--service"
-          server.busName
-        ];
-        exposure = "direct";
-        timeout = 90;
-      }) servers;
+      registrations = lib.mapAttrs (
+        name: server:
+        let
+          enabled = lib.elem name config.programs.pi-coding-agent.mcp.defaultServers;
+        in
+        {
+          command = lib.getExe pkgs.mcp-dbus-proxy;
+          args = [
+            "--service"
+            server.busName
+          ];
+          inherit enabled;
+          exposure = if enabled then "direct" else "deferred";
+          timeout = 90;
+        }
+      ) servers;
       updateSettings = pkgs.writers.writePython3Bin "update-pi-mcp" { } (lib.readFile ./update-mcp.py);
     in
     {
       imports = [ mcpModule ];
+
+      options.programs.pi-coding-agent.mcp.defaultServers = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ "notifications" ];
+        description = ''
+          Host MCP servers Pi connects to at startup with direct tool exposure.
+          Other installed host servers are registered disabled with deferred exposure.
+          This does not change the sandbox D-Bus allowlist.
+        '';
+      };
 
       options.programs.pi-coding-agent.sandbox.mcpBusNames = lib.mkOption {
         type = lib.types.listOf lib.types.str;

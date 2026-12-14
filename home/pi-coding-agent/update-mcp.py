@@ -1,4 +1,4 @@
-"""Merge host MCP registrations into agent-writable, untrusted directories."""
+"""Merge host MCP registrations and enable codemode in Pi's settings."""
 
 import json
 import os
@@ -66,6 +66,23 @@ def update(path: Path, servers: dict) -> None:
     try:
         settings, mode = read_json(directory, path.name)
         previous, _ = read_json(directory, ".host-mcp-servers.json")
+        prefs, prefs_mode = read_json(directory, "settings.json")
+        tools = prefs.get("defaultTools", [])
+        if not isinstance(tools, list) or not all(
+            isinstance(tool, str) for tool in tools
+        ):
+            raise ValueError("Pi defaultTools must be a list of strings")
+        # Deferred servers activate tool_search, not codemode. Add codemode
+        # without replacing Pi's built-in tools or any custom tool selection.
+        new_tools = [
+            tool for tool in tools if tool not in {"+codemode", "-codemode"}
+        ]
+        if "codemode" not in new_tools:
+            # An explicit [] disables the standard tools; keep them disabled.
+            new_tools.append(
+                "codemode" if prefs.get("defaultTools") == [] else "+codemode"
+            )
+
         entries = settings.setdefault("mcpServers", {})
         for name, entry in previous.items():
             if name not in servers and entries.get(name) == entry:
@@ -73,6 +90,9 @@ def update(path: Path, servers: dict) -> None:
         entries.update(servers)
         write_json(directory, path.name, settings, mode)
         write_json(directory, ".host-mcp-servers.json", servers, 0o600)
+        if new_tools != tools:
+            prefs["defaultTools"] = new_tools
+            write_json(directory, "settings.json", prefs, prefs_mode)
     finally:
         os.close(directory)
 
