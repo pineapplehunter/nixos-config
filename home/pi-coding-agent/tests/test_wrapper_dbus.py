@@ -36,6 +36,21 @@ class SharedDirectoryTest(unittest.TestCase):
             self.assertFalse(index.exists())
 
 
+class EgressPolicyTest(unittest.TestCase):
+    def test_covers_host_addresses_and_specific_routes_but_not_default(self):
+        rules = wrapping.egress_rules([
+            {"dst": "default"},
+            {"dst": "192.0.2.42", "type": "local"},
+            {"dst": "203.0.113.0/24", "dev": "vpn0"},
+        ])
+        self.assertIn('policy drop', rules)
+        self.assertIn('oifname "lo" accept', rules)
+        self.assertIn('oifname "tap0" ip daddr !=', rules)
+        for network in ("127.0.0.0/8", "192.0.2.42/32", "203.0.113.0/24"):
+            self.assertIn(network, rules)
+        self.assertNotIn("0.0.0.0/0", rules)
+
+
 class HostConfigProtection(unittest.TestCase):
     def test_refuses_binds_exposing_ticket_signer_directory(self):
         with tempfile.TemporaryDirectory() as tmp:

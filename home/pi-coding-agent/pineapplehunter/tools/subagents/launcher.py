@@ -194,6 +194,7 @@ def sandbox_command(options, state, agent_source):
         raise ValueError(f"Nix proxy socket not found: {nix_proxy_socket}")
     bwrap: list[str | list[str]] = [
         "--unshare-all",
+        # Share the already-filtered network namespace of the parent Pi.
         "--share-net",
         "--die-with-parent",
         "--new-session",
