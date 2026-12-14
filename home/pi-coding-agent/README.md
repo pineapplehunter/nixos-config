@@ -143,6 +143,16 @@ the same file keeps its history even if you edit the mounts. Moving or renaming
 the file selects a new history. Use `--continue` or `--resume` after the TOML
 argument to open a saved session for that project.
 
+## Document portal grants
+
+On Linux, `pi-reset-document-grants.service` runs when the user systemd
+manager starts after boot. It revokes all document portal permissions for
+`io.github.pineapplehunter.Pi` only; the original files and other apps' grants
+are untouched. A boot-ID stamp keeps new grants intact across logout/login in
+the same boot. Home Manager and NixOS switches do not start the cleanup unit;
+its first run after installation is on the next user manager startup. Check
+its output with `journalctl --user -u pi-reset-document-grants.service`.
+
 ## Nix daemon access
 
 Home Manager enables `pi-nix-daemon.socket` in the user manager's

@@ -16,6 +16,7 @@ sys.path.insert(0, str(WRAPPER))
 import clipboard_client as client  # noqa: E402
 import clipboard_daemon as daemon  # noqa: E402
 import portal_client as portal  # noqa: E402
+import reset_document_grants as grants  # noqa: E402
 import wrapping  # noqa: E402
 
 
@@ -99,11 +100,22 @@ class Request(ServiceInterface):
 
 class Documents(ServiceInterface):
     def __init__(self):
-        super().__init__("org.freedesktop.portal.Documents")
+        super().__init__(grants.PORTAL)
+        self.documents = {grants.APP_ID: set(), "org.example.Other": {"test"}}
+        self.revocations = []
 
     @method()
     def GetMountPoint(self) -> "ay":  # noqa: F821
         return b"/mock/documents\0"
+
+    @method()
+    def List(self, app: "s") -> "a{say}":  # noqa: F722, F821
+        return {doc: b"/mock/document\0" for doc in self.documents[app]}
+
+    @method()
+    def RevokePermissions(self, doc: "s", app: "s", permissions: "as"):  # noqa: F722, F821
+        self.revocations.append((doc, app, permissions))
+        self.documents[app].remove(doc)
 
 
 class Roundtrip(unittest.IsolatedAsyncioTestCase):
@@ -127,10 +139,9 @@ class Roundtrip(unittest.IsolatedAsyncioTestCase):
         self.bus.export(portal.DESKTOP_PATH, self.portal)
         self.bus.export(self.portal.handle, self.request)
         await self.bus.request_name(portal.BUS, NameFlag.DO_NOT_QUEUE)
-        self.bus.export("/org/freedesktop/portal/documents", Documents())
-        await self.bus.request_name(
-            "org.freedesktop.portal.Documents", NameFlag.DO_NOT_QUEUE
-        )
+        self.documents = Documents()
+        self.bus.export(grants.PORTAL_PATH, self.documents)
+        await self.bus.request_name(grants.PORTAL, NameFlag.DO_NOT_QUEUE)
 
     async def asyncTearDown(self):
         self.bus.disconnect()
@@ -249,6 +260,26 @@ class Roundtrip(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             result, Path("/mock/documents/by-app") / wrapping.APP_ID
         )
+
+    async def test_document_grants_reset_once_per_boot(self):
+        self.assertEqual(grants.APP_ID, wrapping.APP_ID)
+        state = Path(self.temp.name)
+        app_docs = self.documents.documents[grants.APP_ID]
+        app_docs.update({"test", "second"})
+        await grants.reset(state, "boot-one")
+        self.assertEqual(app_docs, set())
+        self.assertCountEqual(
+            self.documents.revocations,
+            [(doc, grants.APP_ID, grants.PERMISSIONS)
+             for doc in ("test", "second")],
+        )
+        app_docs.add("new")
+        await grants.reset(state, "boot-one")
+        self.assertEqual(app_docs, {"new"})
+        await grants.reset(state, "boot-two")
+        self.assertEqual(app_docs, set())
+        self.assertEqual(self.documents.documents["org.example.Other"], {"test"})
+
 
 if __name__ == "__main__":
     unittest.main()
