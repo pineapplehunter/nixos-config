@@ -195,28 +195,25 @@ After activation, restart running Pi sessions. Inside Pi,
 
 Each wrapped Pi launch gets a private network namespace. `slirp4netns`
 provides outbound IPv4 without a privileged launcher or an HTTP proxy.
-The wrapper requires unprivileged user namespaces, `/dev/net/tun`, and
-nftables support in the kernel. It fails closed if setup fails.
+The wrapper needs unprivileged user namespaces and `/dev/net/tun`, and
+fails closed if setup fails.
 
-The namespace firewall blocks private and link-local ranges, the host's addresses,
-and all specific IPv4 routes seen on the host at launch (including LAN and VPN
-routes). If the host's IPv4 addresses or routes change, the wrapper stops the
-session instead of keeping an outdated policy. IPv6 egress and port forwarding
-are not enabled. Loopback still works inside the session, including between Pi
-and its subagents. The helper disables its DNS proxy; Pi uses Quad9 and
-Cloudflare directly. Networks that require their own DNS or split default routes
-may not work with this setup.
+`--disable-host-loopback` blocks connections to the host's loopback services.
+Host services listening on other addresses and LAN/VPN services may still be
+reachable. Route changes do not stop Pi. IPv6 egress and port forwarding are
+not enabled. Loopback still works inside the session, including between Pi and
+its subagents. The helper disables its DNS proxy; Pi uses Quad9 and Cloudflare
+directly.
 
 Host services remain reachable through explicitly mounted sockets. For example,
 Pi can use the filtered MCP bridge without reaching Zotero Desktop's localhost
 listener. A host browser cannot see the namespace's loopback, so browser-based
 logins or previews that need a localhost callback may need to run on the host.
-The network filter does not block connections to public internet relays or
-revoke file portal grants.
+This does not revoke file portal grants.
 
 After switching, run `SHELL="$(command -v bash)" pi @debug-shell` in a project.
-Check that `curl -4fsS https://example.com` works, and that you cannot reach a
-known running host service using either `127.0.0.1` or the host's LAN address.
+Check that `curl -4fsS https://example.com` works and that a known host service
+bound only to loopback is unreachable via the slirp gateway (`10.0.2.2`).
 
 ## Sandbox `/etc` and TLS
 

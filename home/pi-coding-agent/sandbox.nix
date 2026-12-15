@@ -110,8 +110,6 @@
             --prefix PATH : ${
               lib.makeBinPath [
                 pkgs.bubblewrap
-                pkgs.iproute2
-                pkgs.nftables
                 pkgs.slirp4netns
                 pkgs.util-linux
                 pkgs.xdg-dbus-proxy

@@ -3,7 +3,6 @@
 import asyncio
 import grp
 import hashlib
-import ipaddress
 import json
 import os
 import pwd
@@ -29,23 +28,20 @@ PORTAL = "org.freedesktop.portal.Desktop"
 PORTAL_PATH = "/org/freedesktop/portal/desktop"
 MCP_BUS_NAMES = ()  # configured by Home Manager
 SHARED_DIRECTORY = "/run/pi-shared"
-# This runs in a new user/network namespace. Nets are configured before any
-# sandbox code starts. The host supervisor releases it after slirp is ready.
+# Signal that unshare has completed, then wait for slirp before starting Pi.
 NETWORK_INIT = """
 import os
 import socket
-import subprocess
 import sys
 
 with socket.socket(fileno=int(sys.argv[1])) as control:
-    subprocess.run(["nft", "-f", sys.argv[2]], check=True)
     control.sendall(b"1")
     if control.recv(1) != b"1":
         raise SystemExit("Pi network setup was cancelled")
 # Bubblewrap needs namespaced capabilities to map the outer uid 0 into
 # its own user namespace. It drops them all before starting the agent.
 os.execvp("setpriv", ["setpriv", "--ambient-caps=-all", "--inh-caps=-all",
-                       "--", *sys.argv[3:]])
+                       "--", *sys.argv[2:]])
 """
 
 
@@ -221,29 +217,6 @@ def portal_mount() -> Path | None:
         return None
 
 
-def egress_rules(host_routes: list[dict]) -> str:
-    # Block special-use IPv4 ranges plus every more-specific host route.
-    # The local routing table also lists each of the host's own addresses.
-    blocked = [
-        "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
-        "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16",
-        "198.18.0.0/15", "224.0.0.0/3",
-    ]
-    blocked.extend(r["dst"] for r in host_routes if r["dst"] != "default")
-    networks = ipaddress.collapse_addresses(
-        ipaddress.IPv4Network(entry, strict=False) for entry in blocked
-    )
-    destinations = ", ".join(str(net) for net in networks)
-    return f"""table inet pi_egress {{
-    chain output {{
-        type filter hook output priority filter; policy drop;
-        oifname "lo" accept
-        oifname "tap0" ip daddr != {{ {destinations} }} accept
-    }}
-}}
-"""
-
-
 def start_slirp(target_pid: int) -> subprocess.Popen:
     read_fd, ready_fd = os.pipe()
     network = None
@@ -285,17 +258,15 @@ def stop_process(process: subprocess.Popen | None) -> None:
             process.wait()
 
 
-def wait_networked(child, network, route_monitor) -> int:
-    with os.fdopen(os.pidfd_open(child.pid), "rb") as child_fd:
-        with os.fdopen(os.pidfd_open(network.pid), "rb") as network_fd:
-            ready, _, _ = select.select(
-                [child_fd, network_fd, route_monitor], [], []
-            )
-            if route_monitor in ready:
-                raise RuntimeError("host network changed; restart Pi")
-            if child_fd in ready:
-                return child.wait()
-            raise RuntimeError("rootless networking stopped; restart Pi")
+def wait_networked(child, network) -> int:
+    with (
+        os.fdopen(os.pidfd_open(child.pid), "rb") as child_fd,
+        os.fdopen(os.pidfd_open(network.pid), "rb") as network_fd,
+    ):
+        ready, _, _ = select.select([child_fd, network_fd], [], [])
+        if child_fd in ready:
+            return child.wait()
+        raise RuntimeError("rootless networking stopped; restart Pi")
 
 
 def bus_socket_path(address: str) -> Path | None:
@@ -733,55 +704,39 @@ def main() -> int:
             ["--block-fd", str(block_read)],
         ])
         command = os.environ.get("SHELL", "/bin/sh") if debug else executable
-        with socket.socket(
-            socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE
-        ) as route_monitor:
-            # RTMGRP_IPV4_IFADDR | RTMGRP_IPV4_ROUTE. Subscribe before the
-            # snapshot so a change during setup cannot go unnoticed.
-            route_monitor.bind((0, 0x10 | 0x40))
-            routes = subprocess.check_output(
-                ["ip", "-j", "-4", "route", "show", "table", "all"], timeout=5
+        control, setup = socket.socketpair()
+        with control, setup:
+            child = subprocess.Popen(
+                ["unshare", "--map-root-user", "--net", "--keep-caps",
+                 "--", sys.executable, "-c", NETWORK_INIT, str(setup.fileno()),
+                 "bwrap", *flatten_args(bwrap), "--", command, *arguments],
+                pass_fds=(
+                    setup.fileno(), info_write, block_read,
+                    *(stream.fileno() for stream in sandbox_files),
+                ),
             )
-            rules = instance_dir / "egress.nft"
-            atomic_write(rules, egress_rules(json.loads(routes)).encode())
-            control, setup = socket.socketpair()
-            with control, setup:
-                child = subprocess.Popen(
-                    ["unshare", "--map-root-user", "--net", "--keep-caps",
-                     "--", sys.executable, "-c", NETWORK_INIT,
-                     str(setup.fileno()), str(rules),
-                     "bwrap", *flatten_args(bwrap), "--", command, *arguments],
-                    pass_fds=(
-                        setup.fileno(), info_write, block_read,
-                        *(stream.fileno() for stream in sandbox_files),
-                    ),
-                )
-                setup.close()
-                for stream in sandbox_files:
-                    stream.close()
-                os.close(info_write)
-                os.close(block_read)
-                control.settimeout(5)
-                if control.recv(1) != b"1":
-                    raise RuntimeError(
-                        "could not install the network firewall"
-                    )
-                network = start_slirp(child.pid)
-                control.sendall(b"1")
-            info = read_bwrap_info(info_read, child)
-            os.close(info_read)
-            parsed = json.loads(info)
-            if (
-                not isinstance(parsed.get("child-pid"), int)
-                or parsed["child-pid"] <= 0
-            ):
-                raise RuntimeError("Bubblewrap did not report a child PID")
-            atomic_write(instance_dir / "bwrapinfo.json", info)
-            if select.select([route_monitor], [], [], 0)[0]:
-                raise RuntimeError("host network changed; restart Pi")
-            os.write(block_write, b"1")
-            os.close(block_write)
-            return wait_networked(child, network, route_monitor)
+            setup.close()
+            for stream in sandbox_files:
+                stream.close()
+            os.close(info_write)
+            os.close(block_read)
+            control.settimeout(5)
+            if control.recv(1) != b"1":
+                raise RuntimeError("could not create the network namespace")
+            network = start_slirp(child.pid)
+            control.sendall(b"1")
+        info = read_bwrap_info(info_read, child)
+        os.close(info_read)
+        parsed = json.loads(info)
+        if (
+            not isinstance(parsed.get("child-pid"), int)
+            or parsed["child-pid"] <= 0
+        ):
+            raise RuntimeError("Bubblewrap did not report a child PID")
+        atomic_write(instance_dir / "bwrapinfo.json", info)
+        os.write(block_write, b"1")
+        os.close(block_write)
+        return wait_networked(child, network)
     except (
         OSError, RuntimeError, ValueError, subprocess.SubprocessError
     ) as error:
