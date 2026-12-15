@@ -217,7 +217,13 @@ def portal_mount() -> Path | None:
         return None
 
 
-def start_slirp(target_pid: int) -> subprocess.Popen:
+def slirp_failure(message: str, output: BinaryIO) -> RuntimeError:
+    output.seek(0)
+    details = output.read().decode(errors="replace").rstrip()
+    return RuntimeError(f"{message}\n{details}" if details else message)
+
+
+def start_slirp(target_pid: int, output: BinaryIO) -> subprocess.Popen:
     read_fd, ready_fd = os.pipe()
     network = None
     try:
@@ -227,18 +233,15 @@ def start_slirp(target_pid: int) -> subprocess.Popen:
              "--disable-dns", "--enable-sandbox", "--enable-seccomp",
              f"--ready-fd={ready_fd}", str(target_pid), "tap0"],
             pass_fds=(ready_fd,), stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, start_new_session=True,
+            stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
         )
         os.close(ready_fd)
         ready_fd = None
         if (
-            not select.select([read_fd], [], [], 8)[0]
-            or os.read(read_fd, 1) != b"1"
+            select.select([read_fd], [], [], 8)[0]
+            and os.read(read_fd, 1) == b"1"
         ):
-            raise RuntimeError(
-                "rootless networking failed; check /dev/net/tun"
-            )
-        return network
+            return network
     except BaseException:
         stop_process(network)
         raise
@@ -246,6 +249,10 @@ def start_slirp(target_pid: int) -> subprocess.Popen:
         os.close(read_fd)
         if ready_fd is not None:
             os.close(ready_fd)
+    stop_process(network)
+    raise slirp_failure(
+        "rootless networking failed; check /dev/net/tun", output
+    )
 
 
 def stop_process(process: subprocess.Popen | None) -> None:
@@ -258,7 +265,7 @@ def stop_process(process: subprocess.Popen | None) -> None:
             process.wait()
 
 
-def wait_networked(child, network) -> int:
+def wait_networked(child, network, output: BinaryIO) -> int:
     with (
         os.fdopen(os.pidfd_open(child.pid), "rb") as child_fd,
         os.fdopen(os.pidfd_open(network.pid), "rb") as network_fd,
@@ -266,7 +273,7 @@ def wait_networked(child, network) -> int:
         ready, _, _ = select.select([child_fd, network_fd], [], [])
         if child_fd in ready:
             return child.wait()
-        raise RuntimeError("rootless networking stopped; restart Pi")
+        raise slirp_failure("rootless networking stopped; restart Pi", output)
 
 
 def bus_socket_path(address: str) -> Path | None:
@@ -555,12 +562,15 @@ def main() -> int:
     lifetime_child.close()
     child: subprocess.Popen | None = None
     network: subprocess.Popen | None = None
+    network_output: BinaryIO | None = None
     sandbox_files: list[BinaryIO] = []
 
     def cleanup() -> None:
         for stream in sandbox_files:
             stream.close()
         stop_process(network)
+        if network_output is not None:
+            network_output.close()
         stop_process(child)
         lifetime_parent.close()
         stop_process(proxy)
@@ -723,7 +733,9 @@ def main() -> int:
             control.settimeout(5)
             if control.recv(1) != b"1":
                 raise RuntimeError("could not create the network namespace")
-            network = start_slirp(child.pid)
+            # Capture output without a pipe that could fill and block slirp.
+            network_output = tempfile.TemporaryFile()
+            network = start_slirp(child.pid, network_output)
             control.sendall(b"1")
         info = read_bwrap_info(info_read, child)
         os.close(info_read)
@@ -736,7 +748,7 @@ def main() -> int:
         atomic_write(instance_dir / "bwrapinfo.json", info)
         os.write(block_write, b"1")
         os.close(block_write)
-        return wait_networked(child, network)
+        return wait_networked(child, network, network_output)
     except (
         OSError, RuntimeError, ValueError, subprocess.SubprocessError
     ) as error:
