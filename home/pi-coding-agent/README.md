@@ -228,6 +228,11 @@ wrapper only accepts requests for its own sandbox, keeps the slirp control
 socket outside the sandbox, and closes all forwards when Pi exits. Previews
 are not exposed to the LAN and cannot be opened from a subagent.
 
+The browser review inbox uses the same broker automatically and gives you
+its host-local URL. Its forward closes when the inbox closes, without
+waiting for Pi to exit. Browser automation running inside Pi already shares
+its network namespace and does not need a forward.
+
 After switching, run `SHELL="$(command -v bash)" pi @debug-shell` in a project.
 Check that `curl -4fsS https://example.com` works and that a known host service
 bound only to loopback is unreachable via the slirp gateway (`10.0.2.2`).

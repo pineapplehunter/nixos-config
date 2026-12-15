@@ -54,6 +54,14 @@ in
         '';
       };
 
+      options.programs.pi-coding-agent.sandbox.networkingClient = lib.mkOption {
+        type = lib.types.package;
+        internal = true;
+        readOnly = true;
+        default = networking;
+        description = "Client for the per-instance networking broker.";
+      };
+
       options.programs.pi-coding-agent.sandbox.mcpBusNames = lib.mkOption {
         type = lib.types.listOf lib.types.str;
         internal = true;

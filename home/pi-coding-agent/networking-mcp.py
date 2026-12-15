@@ -2,6 +2,7 @@
 
 import json
 import socket
+import sys
 from typing import Annotated
 
 from mcp.server.mcpserver import MCPServer
@@ -60,4 +61,13 @@ def status() -> dict[str, list[dict[str, int | str]]]:
 
 
 if __name__ == "__main__":
-    server.run(transport="stdio")
+    if len(sys.argv) == 1:
+        server.run(transport="stdio")
+    elif len(sys.argv) == 3 and sys.argv[1] in ("open", "close"):
+        # Local extensions use the same broker without an MCP connection.
+        try:
+            print(request(sys.argv[1], int(sys.argv[2])))
+        except (ToolError, ValueError) as error:
+            sys.exit(str(error))
+    else:
+        sys.exit("Usage: pi-networking-mcp [open|close PORT]")

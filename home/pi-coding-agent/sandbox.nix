@@ -82,6 +82,7 @@
           portalClients
           sandbox.clipboardClient
           sandbox.gitSigningClient
+          sandbox.networkingClient
           sandbox.remoteTicketClient
           skillPython
           subagent
