@@ -2,8 +2,8 @@
 
 ```text
 pi-subagent <name> <directory> <prompt_file> [--profile <preset>]
-            [--resume <session_id>] [--context <text>]
-            [--no-inherit-resources]
+            [--resume] [--context <text>]
+            [--inherit-resources|--no-inherit-resources]
 ```
 
 Home Manager packages `launcher.py` with `pkgs.writers.writePython3Bin` (including
@@ -46,11 +46,10 @@ mount; it is not package removal or a filesystem/credential security boundary. E
 above, custom tools/providers supplied by extensions are unavailable in this
 mode; use normal inheritance if needed.
 
-The flag is forwarded to the queued worker and printed resume command. Repeat
-it on manual resume to keep this mode; there is no separate mode metadata.
-Switching modes does not erase existing native conversation history. For a
-clean-reference evaluation, start a fresh session and supply reference files in
-the workspace or task document.
+The flag is forwarded to the queued worker and saved in the resume JSON.
+Use `--inherit-resources` to override it. Switching modes does not erase
+existing native conversation history. For a clean-reference evaluation, start a
+fresh session and supply reference files in the workspace or task document.
 
 ## Host Codex preset handoff
 
@@ -97,19 +96,32 @@ state. Use separate task files for unrelated contexts.
 
 See the skill's SIMA section for concrete launch examples.
 
-## Native sessions, not a metadata registry
+## Native sessions and resume JSON
 
-A new invocation generates a native Pi session ID. Resume takes that ID explicitly
-alongside the label, workspace, and task file. These values need not be recorded
-in a separate metadata structure: Pi owns the conversation, Pueue owns execution
-status, and the caller owns the workspace.
+A new launch generates a native Pi session ID. Each submission writes
+`WORKSPACE/resume.json` and prints the same JSON to stdout:
+
+```bash
+pi-subagent review "$job/work" "$job/task.md"
+# After that run finishes, from the same original project directory:
+pi-subagent review "$job/work" "$job/follow-up.md" --resume
+```
+
+`--resume` reads `WORKSPACE/resume.json`. The follow-up file can be elsewhere.
+
+The file records the label, workspace, original cwd, model selection, context,
+resource mode, session and task IDs, and output paths. It does not contain the
+transcript or credentials. Supply the label and workspace on every invocation.
+If replacing the workspace, copy its `resume.json` into the new workspace.
+Use an explicit `--context` to change the assignment. A fresh launch requires a
+workspace without `resume.json`; existing files are not overwritten by a new
+launch. Only use a resume file you trust.
 
 Session state lives at `/tmp/pi-subagent-state/<session_id>`:
 
 ```text
 control.lock
 execution.lock
-selection.json   # Resolved model/thinking retained for resume
 sessions/        # Native Pi JSONL conversation files
 prompt.md        # Snapshot of the task file only
 response.md
@@ -119,8 +131,10 @@ tmp/
 The launcher supplies `--session-dir` and `--session-id` to Pi. A resume must find
 an existing native session under the fixed state root. Changing the backing
 workspace or label does not change the session. Always invoke from the same
-original project directory; the mount path is the calling cwd and state storage
-is fixed at `/tmp/pi-subagent-state`. Neither has a CLI override.
+original project directory; resume JSON enforces that cwd. The mount path is
+the calling cwd and the state root is fixed at `/tmp/pi-subagent-state`.
+The resume JSON alone is not a backup: the native session and workspace must
+still exist.
 
 Control operations use flock. A separate lock is held while Bubblewrap runs.
 Queued/running/paused Pueue tasks are matched by a session-specific label prefix,
@@ -165,8 +179,8 @@ separately, so the task file need not describe the sandbox or report location.
 Optional `--context` (`-c`) adds literal per-worker context to those system
 instructions without modifying the task file. This permits independent agents
 to share a task document while receiving different assignments. Context is
-forwarded to the queued worker and preserved in the printed resume command;
-manual resume can supply different context without a separate metadata registry.
+forwarded to the queued worker and saved in the resume JSON; an explicit
+`--context` overrides it.
 
 The runner uses persistent `pi --mode rpc`, not single-shot `--print`. The
 public `pueue-tool/index.ts` extension owns the process-private Pueue runtime.
@@ -245,10 +259,10 @@ there are no separate CLI flags for them. Parent `PI_MODEL`, `PI_PROVIDER`,
 the child. Missing configuration and unknown presets cause an error. Launch
 JSON includes the resolved selection.
 
-The launcher saves the resolved model and thinking level in `selection.json`.
-Queued workers require that file and use it even if presets change. To resume,
-select an explicit preset with `--profile` or reuse the saved selection. A
-resume without `--profile` fails if the saved selection is missing.
+The launcher saves the resolved model and thinking level in `resume.json`
+and passes them to the queued worker, so editing a preset does not affect
+already queued workers. Resume uses the selection in the supplied JSON unless
+you choose a different preset with `--profile`.
 
 The UI lists only models Pi reports available through configured credentials
 in the current parent; quota and service availability are not checked.

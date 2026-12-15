@@ -100,7 +100,7 @@ class CodexHandoffTest(unittest.TestCase):
         options = self.launcher.parser().parse_args([*self.cli[1:], *args])
         options.project_path = "/project"
         options.session_id = "child"
-        self.launcher.defaults(options, self.launcher.STATE_ROOT, self.agent)
+        self.launcher.defaults(options, None, self.agent)
         return options
 
     def test_child_uses_broker_without_parent_route_or_credentials(self):
@@ -224,6 +224,69 @@ class CodexHandoffTest(unittest.TestCase):
         self.codex_extension.unlink()
         with self.assertRaisesRegex(ValueError, "Run pi-update"):
             self.launcher.validate_codex_handoff(options, self.agent)
+
+    def test_resume_from_saved_launch_json(self):
+        def submit(args, task_id):
+            output = io.StringIO()
+            with (
+                patch.object(sys, "argv", args),
+                contextlib.redirect_stdout(output),
+                patch.object(self.launcher.subprocess, "run", side_effect=[
+                    CompletedProcess([], 0, '{"tasks":{}}', ""),
+                    CompletedProcess([], 0, "", ""),
+                    CompletedProcess([], 0, str(task_id), ""),
+                ]) as pueue,
+            ):
+                self.assertEqual(self.launcher.main(), 0)
+            return json.loads(output.getvalue()), pueue.call_args.args[0]
+
+        launch, _ = submit([
+            *self.cli, "--profile", "direct", "--context", "Only job A",
+            "--no-inherit-resources",
+        ], 12)
+        state = Path(launch["state_directory"])
+        resume_file = Path(launch["resume_path"])
+        self.assertEqual(resume_file, self.workspace / "resume.json")
+        self.assertEqual(json.loads(resume_file.read_text()), launch)
+        self.assertFalse((state / "resume.json").exists())
+        with (
+            patch.object(sys, "argv", self.cli),
+            self.assertRaisesRegex(ValueError, "resume.json already exists"),
+        ):
+            self.launcher.main()
+        (state / "sessions" / f"test_{launch['session_id']}.jsonl").touch()
+        follow_up = self.prompt.with_name("follow-up.md")
+        follow_up.write_text("Follow up\n")
+        with (
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as missing_args,
+        ):
+            self.launcher.parser().parse_args([str(follow_up), "--resume"])
+        self.assertEqual(missing_args.exception.code, 2)
+
+        argv = [*self.cli[:3], str(follow_up), "--resume"]
+        with (
+            patch.object(sys, "argv", argv),
+            patch.object(os, "getcwd", return_value="/wrong-project"),
+            self.assertRaisesRegex(ValueError, "Resume from the original cwd"),
+        ):
+            self.launcher.main()
+
+        resumed, queued = submit(argv, 13)
+        self.assertEqual(resumed, {**launch, "task_id": 13})
+        self.assertEqual(json.loads(resume_file.read_text()), resumed)
+        self.assertEqual((state / "prompt.md").read_text(), "Follow up\n")
+        self.assertIn("--context=Only job A", queued)
+        self.assertIn("--no-inherit-resources", queued)
+        self.assertIn(str(self.workspace), queued)
+
+        overridden, queued = submit([
+            *argv, "--inherit-resources", "--context", "Only job B",
+        ], 14)
+        self.assertEqual(overridden["session_id"], launch["session_id"])
+        self.assertFalse(overridden["no_inherit_resources"])
+        self.assertEqual(overridden["context"], "Only job B")
+        self.assertNotIn("--no-inherit-resources", queued)
 
     def test_queued_child_uses_fast_preference_from_launch(self):
         fast_env = self.launcher.CODEX_FAST_ENV

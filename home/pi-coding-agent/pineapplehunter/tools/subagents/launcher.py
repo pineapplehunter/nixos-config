@@ -11,6 +11,7 @@ import shlex
 import stat
 import subprocess
 import sys
+import tempfile
 import tomllib
 import uuid
 
@@ -31,6 +32,7 @@ CHILD_INSTRUCTIONS = """You are a subagent of the parent Pi agent.
 Your working directory is a caller-prepared, possibly incomplete workspace
 mounted at the original project path. The original project is not accessible.
 The workspace can change between turns: reread relevant files before editing.
+Leave the launcher-managed resume.json out of your changes.
 You inherit the parent's environment, authentication, and settings. Built-in
 tool selection is unchanged. Your supplied project is trusted by default.
 Your ~/.pi resources are writable tmpfs overlays: changes there are discarded
@@ -86,9 +88,11 @@ def ensure_idle(directory, session_id):
                 raise ValueError(f"Session task is not finished: {status}")
 
 
-def defaults(options, state, agent_source):
-    if options.run or (options.resume and not options.profile):
-        preset = json.loads((state / "selection.json").read_text())
+def defaults(options, saved, agent_source):
+    if options.run:
+        _, model, thinking = options.run
+    elif saved is not None and not options.profile:
+        model, thinking = saved.get("model"), saved.get("thinking_level")
     else:
         config_path = agent_source / "subagents.json"
         try:
@@ -110,20 +114,17 @@ def defaults(options, state, agent_source):
         if name not in profiles:
             raise ValueError(f"Unknown subagent profile: {name}")
         preset = profiles[name]
-    if not isinstance(preset, dict):
-        raise ValueError("Subagent preset must be an object")
-    options.model = preset.get("model")
-    options.thinking = preset.get("thinkingLevel")
-    if (
-        not isinstance(options.model, str)
-        or not re.fullmatch(r"[^/\s]+/\S+", options.model)
-    ):
+        if not isinstance(preset, dict):
+            raise ValueError("Subagent preset must be an object")
+        model, thinking = preset.get("model"), preset.get("thinkingLevel")
+    if not isinstance(model, str) or not re.fullmatch(r"[^/\s]+/\S+", model):
         raise ValueError(
             "Configure model presets with /subagents; "
             "parent model environment is not inherited"
         )
-    if options.thinking not in THINKING_LEVELS:
+    if thinking not in THINKING_LEVELS:
         raise ValueError("Invalid subagent thinkingLevel")
+    options.model, options.thinking = model, thinking
 
 
 def validate_codex_handoff(options, agent_source):
@@ -334,17 +335,9 @@ def run_child(options, state, agent_source):
         print(f"Report: {state / 'response.md'}", flush=True)
         if returncode == 0:
             command = [
-                "pi-subagent",
-                options.name,
-                options.directory,
-                "/path/to/follow-up.md",
-                "--resume",
-                options.session_id,
+                "pi-subagent", options.name, options.directory,
+                "/path/to/follow-up.md", "--resume",
             ]
-            if options.context:
-                command.append(f"--context={options.context}")
-            if options.no_inherit_resources:
-                command.append("--no-inherit-resources")
             print(f"Resume: {shlex.join(command)}", flush=True)
         return returncode
 
@@ -352,9 +345,12 @@ def run_child(options, state, agent_source):
 def parser():
     cli = argparse.ArgumentParser(prog="pi-subagent", description=__doc__)
     cli.add_argument("name", help="Human-readable task label")
-    cli.add_argument("directory", help="Caller-prepared workspace")
-    cli.add_argument("prompt_file", help="Task prompt file")
-    cli.add_argument("--resume", help="Native Pi session ID to resume")
+    cli.add_argument("directory", metavar="workspace", help="Workspace path")
+    cli.add_argument("prompt_file", help="Initial or follow-up prompt file")
+    cli.add_argument(
+        "--resume", action="store_true",
+        help="Read resume.json in the workspace",
+    )
     cli.add_argument(
         "--profile", help="Named preset configured with /subagents"
     )
@@ -363,16 +359,20 @@ def parser():
         "--context",
         help="Additional system context, such as a worker role",
     )
-    cli.add_argument(
-        "--no-inherit-resources",
-        action="store_true",
+    resources = cli.add_mutually_exclusive_group()
+    resources.add_argument(
+        "--no-inherit-resources", action="store_true", default=None,
         help="Skip extension/skill discovery and the shared workspace mount; "
              "keep Pueue and preset Codex",
     )
+    resources.add_argument(
+        "--inherit-resources", dest="no_inherit_resources",
+        action="store_false",
+        help="Override a saved --no-inherit-resources setting",
+    )
     internal = cli.add_argument_group("internal arguments")
     internal.add_argument(
-        "--run",
-        action="store_true",
+        "--run", nargs=3, metavar=("SESSION_ID", "MODEL", "THINKING"),
         help="Internal Pueue worker mode; do not invoke directly",
     )
     internal.add_argument(
@@ -384,15 +384,39 @@ def parser():
     return cli
 
 
+def apply_resume_file(options, path):
+    saved = json.loads(path.read_text())
+    string_fields = ("session_id", "project_path")
+    if (
+        not isinstance(saved, dict)
+        or not all(isinstance(saved.get(key), str) for key in string_fields)
+        or not isinstance(saved.get("no_inherit_resources"), bool)
+        or not isinstance(saved.get("context"), (str, type(None)))
+    ):
+        raise ValueError(f"Invalid subagent resume JSON: {path}")
+    if saved["project_path"] != options.project_path:
+        raise ValueError(
+            f"Resume from the original cwd: {saved['project_path']}"
+        )
+    if options.context is None:
+        options.context = saved.get("context")
+    if options.no_inherit_resources is None:
+        options.no_inherit_resources = saved["no_inherit_resources"]
+    return saved
+
+
 def main():
     options = parser().parse_args()
     if (options.codex_handoff or options.codex_fast) and not options.run:
         raise ValueError("Codex handoff flags are only for queued workers")
+    if options.run and options.resume:
+        raise ValueError("--run and --resume cannot be combined")
     os.umask(0o077)
-    options.directory = str(Path(options.directory).resolve(strict=True))
-    if not Path(options.directory).is_dir():
-        raise ValueError("Supply a workspace directory")
     options.project_path = os.getcwd()
+    workspace = Path(options.directory).resolve(strict=True)
+    if not workspace.is_dir():
+        raise ValueError("Supply a workspace directory")
+    options.directory = str(workspace)
     project = Path(options.project_path)
     if project in (Path("/"), Path.home()) or any(
         project == Path(prefix) or Path(prefix) in project.parents
@@ -410,19 +434,30 @@ def main():
         raise ValueError("Project path overlaps a sandbox runtime mount")
     if not options.name.strip():
         raise ValueError("Name must not be empty")
-    options.session_id = options.resume or str(uuid.uuid4())
+    if (
+        workspace.is_relative_to(STATE_ROOT)
+        or STATE_ROOT.is_relative_to(workspace)
+    ):
+        raise ValueError("Workspace and session state must be separate")
+    resume_path = workspace / "resume.json"
+    saved = None
+    if options.run:
+        options.session_id = options.run[0]
+    elif options.resume:
+        saved = apply_resume_file(options, resume_path)
+        options.session_id = saved["session_id"]
+    else:
+        if os.path.lexists(resume_path):
+            raise ValueError(
+                f"{resume_path} already exists; use --resume or another "
+                "workspace"
+            )
+        options.session_id = str(uuid.uuid4())
     if not re.fullmatch(
         r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", options.session_id
     ):
         raise ValueError("Invalid Pi session ID")
     state = STATE_ROOT / options.session_id
-    workspace = Path(options.directory)
-    if (
-        workspace == STATE_ROOT
-        or workspace.is_relative_to(STATE_ROOT)
-        or STATE_ROOT.is_relative_to(workspace)
-    ):
-        raise ValueError("Workspace and session state must be separate")
     agent_dir = os.environ.get("PI_CODING_AGENT_DIR")
     if not agent_dir:
         raise ValueError(
@@ -432,7 +467,7 @@ def main():
     for name in PINNED_EXTENSIONS:
         if not extension_path(agent_source, name).is_file():
             raise ValueError("Run pi-update before launching subagents")
-    defaults(options, state, agent_source)
+    defaults(options, saved, agent_source)
     validate_codex_handoff(options, agent_source)
     if options.run:
         return run_child(options, state, agent_source)
@@ -444,14 +479,15 @@ def main():
     ):
         raise ValueError("Saved Pi session not found in this state directory")
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with lock(state, "control.lock"):
+    with (
+        lock(state, "control.lock"),
+        tempfile.NamedTemporaryFile(
+            mode="w", dir=workspace, prefix=".resume-", delete_on_close=False,
+        ) as temporary,
+    ):
         ensure_idle(state, options.session_id)
         for entry in ("sessions", "tmp"):
             (state / entry).mkdir(exist_ok=True, mode=0o700)
-        (state / "selection.json").write_text(json.dumps({
-            "model": options.model,
-            "thinkingLevel": options.thinking,
-        }) + "\n")
         (state / "prompt.md").write_text(prompt)
         (state / "response.md").write_text("")
         group = subprocess.run(
@@ -466,9 +502,7 @@ def main():
             options.name,
             options.directory,
             str(state / "prompt.md"),
-            "--resume",
-            options.session_id,
-            "--run",
+            "--run", options.session_id, options.model, options.thinking,
         ]
         if options.codex_host:
             command.append("--codex-handoff")
@@ -498,20 +532,24 @@ def main():
             capture_output=True,
             text=True,
         )
-        print(
-            json.dumps(
-                {
-                    "name": options.name,
-                    "session_id": options.session_id,
-                    "task_id": int(result.stdout.strip()),
-                    "model": options.model,
-                    "thinking_level": options.thinking,
-                    "state_directory": str(state),
-                    "response_path": str(state / "response.md"),
-                },
-                indent=2,
-            )
-        )
+        output = json.dumps({
+            "name": options.name,
+            "workspace": options.directory,
+            "project_path": options.project_path,
+            "session_id": options.session_id,
+            "task_id": int(result.stdout.strip()),
+            "model": options.model,
+            "thinking_level": options.thinking,
+            "context": options.context,
+            "no_inherit_resources": bool(options.no_inherit_resources),
+            "state_directory": str(state),
+            "response_path": str(state / "response.md"),
+            "resume_path": str(resume_path),
+        }, indent=2)
+        temporary.write(output + "\n")
+        temporary.close()
+        Path(temporary.name).replace(resume_path)
+        print(output)
     return 0
 
 
