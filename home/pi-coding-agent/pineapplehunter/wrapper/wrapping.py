@@ -1,6 +1,7 @@
 """Bubblewrap launcher for Pi, including its filtered portal identity."""
 
 import asyncio
+import fcntl
 import grp
 import hashlib
 import json
@@ -16,6 +17,7 @@ import sys
 import tempfile
 import time
 import tomllib
+from contextlib import suppress
 from pathlib import Path
 from typing import BinaryIO, NoReturn
 from urllib.parse import unquote
@@ -223,7 +225,10 @@ def slirp_failure(message: str, output: BinaryIO) -> RuntimeError:
     return RuntimeError(f"{message}\n{details}" if details else message)
 
 
-def start_slirp(target_pid: int, output: BinaryIO) -> subprocess.Popen:
+def start_slirp(
+    target_pid: int, output: BinaryIO, api_socket: Path | None = None,
+) -> subprocess.Popen:
+    api_args = [f"--api-socket={api_socket}"] if api_socket else []
     read_fd, ready_fd = os.pipe()
     network = None
     try:
@@ -231,7 +236,7 @@ def start_slirp(target_pid: int, output: BinaryIO) -> subprocess.Popen:
             ["setpriv", "--pdeathsig", "TERM", "--", "slirp4netns",
              "--configure", "--disable-host-loopback",
              "--disable-dns", "--enable-sandbox", "--enable-seccomp",
-             f"--ready-fd={ready_fd}", str(target_pid), "tap0"],
+             *api_args, f"--ready-fd={ready_fd}", str(target_pid), "tap0"],
             pass_fds=(ready_fd,), stdin=subprocess.DEVNULL,
             stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
         )
@@ -265,15 +270,122 @@ def stop_process(process: subprocess.Popen | None) -> None:
             process.wait()
 
 
-def wait_networked(child, network, output: BinaryIO) -> int:
+def preview_address(lock: BinaryIO) -> str:
+    # A byte-range lock reserves one loopback IP until this wrapper exits.
+    for _ in range(128):
+        slot = secrets.randbelow(65536)
+        try:
+            fcntl.lockf(lock, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, slot)
+        except BlockingIOError:
+            continue
+        return f"127.77.{slot // 256}.{slot % 256}"
+    raise RuntimeError("could not reserve a Pi preview address")
+
+
+def slirp_command(api_socket: Path, execute: str, **arguments) -> dict:
+    request = {"execute": execute, "arguments": arguments}
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as control:
+        control.settimeout(1)
+        control.connect(str(api_socket))
+        control.sendall(json.dumps(request).encode())
+        control.shutdown(socket.SHUT_WR)
+        with control.makefile("rb") as response:
+            reply = json.loads(response.read(1024))
+    if "return" not in reply:
+        raise ValueError("slirp rejected the request")
+    return reply["return"]
+
+
+def preview_command(
+    request: bytes, api_socket: Path, address: str, opened: dict[int, int],
+) -> str | dict:
+    operation, _, raw = request.partition(b" ")
+    if operation == b"status" and not raw:
+        return {"ports": [
+            {"port": port, "url": f"http://{address}:{port}"}
+            for port in sorted(opened)
+        ]}
+    if operation in (b"open", b"close"):
+        port = int(raw) if raw.isdigit() else 0
+        if not 1024 <= port <= 65535:
+            raise ValueError("Expected a TCP port from 1024 to 65535.")
+        if operation == b"open":
+            if port not in opened:
+                if len(opened) >= 16:
+                    raise ValueError("This Pi already has 16 open ports.")
+                try:
+                    result = slirp_command(
+                        api_socket, "add_hostfwd", proto="tcp",
+                        host_addr=address, host_port=port, guest_port=port,
+                    )
+                    opened[port] = result["id"]
+                except (OSError, ValueError, KeyError):
+                    raise ValueError(
+                        f"Could not publish TCP port {port}."
+                    ) from None
+            return f"http://{address}:{port}"
+        if port not in opened:
+            return f"TCP port {port} is not open."
+        ports = [port]
+    elif operation == b"close_all" and not raw:
+        ports = sorted(opened)
+    else:
+        raise ValueError("Unknown port preview request.")
+
+    failed = []
+    for port in ports:
+        try:
+            slirp_command(api_socket, "remove_hostfwd", id=opened[port])
+        except (OSError, ValueError):
+            failed.append(str(port))
+        else:
+            del opened[port]
+    if failed:
+        raise ValueError(f"Could not close TCP ports: {', '.join(failed)}.")
+    if not ports:
+        return "No ports open."
+    return f"Closed TCP ports: {', '.join(map(str, ports))}."
+
+
+def serve_preview(
+    listener: socket.socket,
+    api_socket: Path,
+    address: str,
+    opened: dict[int, int],
+) -> None:
+    # The sandbox gets only this per-instance broker, not the slirp API.
+    client, _ = listener.accept()
+    with client, suppress(OSError):
+        client.settimeout(1)
+        try:
+            result = preview_command(client.recv(32), api_socket, address,
+                                     opened)
+            reply = {"result": result}
+        except ValueError as error:
+            reply = {"error": str(error)}
+        client.sendall(json.dumps(reply).encode())
+
+
+def wait_networked(
+    child, network, output: BinaryIO,
+    preview: socket.socket, api_socket: Path, address: str,
+) -> int:
+    opened: dict[int, int] = {}
     with (
         os.fdopen(os.pidfd_open(child.pid), "rb") as child_fd,
         os.fdopen(os.pidfd_open(network.pid), "rb") as network_fd,
     ):
-        ready, _, _ = select.select([child_fd, network_fd], [], [])
-        if child_fd in ready:
-            return child.wait()
-        raise slirp_failure("rootless networking stopped; restart Pi", output)
+        while True:
+            ready, _, _ = select.select(
+                [child_fd, network_fd, preview], [], []
+            )
+            if child_fd in ready:
+                return child.wait()
+            if network_fd in ready:
+                raise slirp_failure(
+                    "rootless networking stopped; restart Pi", output
+                )
+            serve_preview(preview, api_socket, address, opened)
 
 
 def bus_socket_path(address: str) -> Path | None:
@@ -372,8 +484,10 @@ def read_bwrap_info(
     raise RuntimeError("did not receive valid Bubblewrap process information")
 
 
-def protect_ticket_config(bwrap: list[str | list[str]], home: Path) -> None:
-    private = (home / ".config/pi-remote").resolve()
+def protect_host_path(
+    bwrap: list[str | list[str]], private: Path, label: str,
+) -> None:
+    private = private.resolve()
     for arg in bwrap:
         if isinstance(arg, list) and arg[0] in {
             "--ro-bind", "--ro-bind-try", "--bind", "--dev-bind",
@@ -381,7 +495,12 @@ def protect_ticket_config(bwrap: list[str | list[str]], home: Path) -> None:
             source = Path(arg[1]).resolve()
             if (source.is_relative_to(private)
                     or private.is_relative_to(source)):
-                raise RuntimeError("cannot mount Pi Remote host configuration")
+                raise RuntimeError(f"cannot mount {label}")
+
+
+def protect_ticket_config(bwrap: list[str | list[str]], home: Path) -> None:
+    protect_host_path(bwrap, home / ".config/pi-remote",
+                      "Pi Remote host configuration")
 
 
 def parse_wrapper_args(
@@ -563,12 +682,18 @@ def main() -> int:
     child: subprocess.Popen | None = None
     network: subprocess.Popen | None = None
     network_output: BinaryIO | None = None
+    preview: socket.socket | None = None
+    preview_lock: BinaryIO | None = None
     sandbox_files: list[BinaryIO] = []
 
     def cleanup() -> None:
         for stream in sandbox_files:
             stream.close()
         stop_process(network)
+        if preview is not None:
+            preview.close()
+        if preview_lock is not None:
+            preview_lock.close()
         if network_output is not None:
             network_output.close()
         stop_process(child)
@@ -707,6 +832,15 @@ def main() -> int:
         add_bind(bwrap, "--bind", prepare_shared_directory(home),
                  SHARED_DIRECTORY)
         protect_ticket_config(bwrap, home)
+        api_socket = instance_dir / "slirp.sock"
+        protect_host_path(bwrap, api_socket, "Pi preview control socket")
+        preview_lock = (runtime / "pi-preview.lock").open("a+b")
+        address = preview_address(preview_lock)
+        preview_socket = instance_dir / "preview.sock"
+        preview = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        preview.bind(str(preview_socket))
+        preview.listen(8)
+        add_bind(bwrap, "--ro-bind", preview_socket, "/run/pi-preview.sock")
         info_read, info_write = os.pipe()
         block_read, block_write = os.pipe()
         bwrap.extend([
@@ -735,7 +869,7 @@ def main() -> int:
                 raise RuntimeError("could not create the network namespace")
             # Capture output without a pipe that could fill and block slirp.
             network_output = tempfile.TemporaryFile()
-            network = start_slirp(child.pid, network_output)
+            network = start_slirp(child.pid, network_output, api_socket)
             control.sendall(b"1")
         info = read_bwrap_info(info_read, child)
         os.close(info_read)
@@ -748,7 +882,8 @@ def main() -> int:
         atomic_write(instance_dir / "bwrapinfo.json", info)
         os.write(block_write, b"1")
         os.close(block_write)
-        return wait_networked(child, network, network_output)
+        return wait_networked(child, network, network_output,
+                              preview, api_socket, address)
     except (
         OSError, RuntimeError, ValueError, subprocess.SubprocessError
     ) as error:

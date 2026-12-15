@@ -63,8 +63,10 @@ customization updates.
 
 ## Host MCP defaults
 
-Only `notifications` connects by default, with direct tool exposure. Other
-installed host servers appear in `/mcp` but stay disconnected until enabled.
+Only `notifications` connects by default among host D-Bus MCP servers, with
+direct tool exposure. Other installed host servers appear in `/mcp` but stay
+disconnected until enabled. The sandbox-local `networking` server connects
+by default with deferred exposure.
 Their tools use deferred exposure: discover them through `tool_search` or
 call them from codemode. Home Manager adds `+codemode` without replacing the
 rest of your default tool selection.
@@ -200,16 +202,31 @@ fails closed if setup fails.
 
 `--disable-host-loopback` blocks connections to the host's loopback services.
 Host services listening on other addresses and LAN/VPN services may still be
-reachable. Route changes do not stop Pi. IPv6 egress and port forwarding are
-not enabled. Loopback still works inside the session, including between Pi and
-its subagents. The helper disables its DNS proxy; Pi uses Quad9 and Cloudflare
+reachable. Route changes do not stop Pi. IPv6 egress is not enabled.
+Loopback still works inside the session, including between Pi and its
+subagents. The helper disables its DNS proxy; Pi uses Quad9 and Cloudflare
 directly.
 
 Host services remain reachable through explicitly mounted sockets. For example,
 Pi can use the filtered MCP bridge without reaching Zotero Desktop's localhost
 listener. A host browser cannot see the namespace's loopback, so browser-based
-logins or previews that need a localhost callback may need to run on the host.
+logins that insist on a localhost callback may need to run on the host.
 This does not revoke file portal grants.
+
+### Host-local port previews
+
+Ask Pi to publish a dev server port. The `networking` MCP server's `open`
+tool returns a URL such as `http://127.77.12.34:5173`. The server inside Pi must
+listen on `0.0.0.0` or its TAP address, not just `127.0.0.1`. Only TCP ports
+1024–65535 are supported, with up to 16 open per instance. Use `status` to see
+the current forwards, `close` to remove one, or `close_all` to remove all
+forwards for this Pi instance. Closing forwards does not stop the servers.
+
+Each top-level wrapped Pi has its own host loopback address, so different
+instances can publish the same port. Nothing is published at startup. The
+wrapper only accepts requests for its own sandbox, keeps the slirp control
+socket outside the sandbox, and closes all forwards when Pi exits. Previews
+are not exposed to the LAN and cannot be opened from a subagent.
 
 After switching, run `SHELL="$(command -v bash)" pi @debug-shell` in a project.
 Check that `curl -4fsS https://example.com` works and that a known host service

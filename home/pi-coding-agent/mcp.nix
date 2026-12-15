@@ -12,7 +12,10 @@ in
     }:
     let
       servers = lib.filterAttrs (_: server: server.enable) config.services.mcp-dbus.servers;
-      registrations = lib.mapAttrs (
+      networking = pkgs.writers.writePython3Bin "pi-networking-mcp" {
+        libraries = [ pkgs.python3Packages.mcp ];
+      } (lib.readFile ./networking-mcp.py);
+      hostRegistrations = lib.mapAttrs (
         name: server:
         let
           enabled = lib.elem name config.programs.pi-coding-agent.mcp.defaultServers;
@@ -28,6 +31,14 @@ in
           timeout = 90;
         }
       ) servers;
+      registrations = hostRegistrations // {
+        networking = {
+          command = lib.getExe networking;
+          enabled = true;
+          exposure = "deferred";
+          description = "Open, inspect, and close host-loopback port forwards for this Pi sandbox.";
+        };
+      };
       updateSettings = pkgs.writers.writePython3Bin "update-pi-mcp" { } (lib.readFile ./update-mcp.py);
     in
     {
