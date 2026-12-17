@@ -61,7 +61,7 @@ def project_root() -> Path:
     fail("No .git found in the current directory or its parents; use pi @cwd")
 
 
-def load_project(path: Path) -> tuple[Path, dict[str, Path]]:
+def load_project(path: Path) -> tuple[Path, dict[str, tuple[Path, bool]]]:
     path = path.expanduser().resolve(strict=True)
     if not path.is_file():
         raise ValueError(f"{path} is not a file")
@@ -74,12 +74,15 @@ def load_project(path: Path) -> tuple[Path, dict[str, Path]]:
         # Pi's project trust is keyed by cwd, which is shared across manifests.
         if name in {"", ".", "..", ".pi"} or "/" in name or "\0" in name:
             raise ValueError(f"invalid mount name: {name!r}")
-        if not isinstance(value, str) or not value:
+        if not isinstance(value, str):
             raise ValueError(f"{name!r} must be a directory path string")
-        directory = (path.parent / Path(value).expanduser()).resolve()
+        source = value.removesuffix(":ro")
+        if not source:
+            raise ValueError(f"{name!r} has an empty directory path")
+        directory = (path.parent / Path(source).expanduser()).resolve()
         if not directory.is_dir():
             raise ValueError(f"{directory} is not a directory")
-        directories[name] = directory
+        directories[name] = (directory, value.endswith(":ro"))
     return path, directories
 
 
@@ -591,8 +594,9 @@ def main() -> int:
             fail(f"@project: {error}")
         cwd = Path("/project")
         workspace.extend([["--dir", str(cwd)], ["--chdir", str(cwd)]])
-        for name, directory in directories.items():
-            add_bind(workspace, "--bind", directory, cwd / name)
+        for name, (directory, ro) in directories.items():
+            option = "--ro-bind" if ro else "--bind"
+            add_bind(workspace, option, directory, cwd / name)
         digest = hashlib.sha256(os.fsencode(project_file)).hexdigest()
         session_dir = agent_dir / "project-sessions" / digest
         tmp_key = f"project-{digest}"
@@ -825,6 +829,7 @@ def main() -> int:
         os.chmod(sandbox_tmp, 0o700)
         add_bind(bwrap, "--bind", sandbox_tmp, sandbox_tmp)
         add_bind(bwrap, "--bind", sandbox_tmp, "/tmp")
+        bwrap.append(["--setenv", "PI_WRAPPER_TMP", str(sandbox_tmp)])
         # Mount after /tmp so a custom cache path there is not hidden.
         if upki_cache.is_dir():
             add_bind(bwrap, "--ro-bind", upki_cache, upki_cache)

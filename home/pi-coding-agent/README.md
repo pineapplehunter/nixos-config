@@ -119,6 +119,8 @@ one project. Unwrapped Pi does not create the mount.
 
 ## Wrapper flags
 
+Run `/wrapper` in Pi to print the host path backing `/tmp`.
+
 By default, `pi` makes the nearest Git checkout writable inside the sandbox.
 It walks up from the current directory to the first `.git` directory or file,
 without looking for `flake.nix` or any other Nix project files. If a
@@ -141,12 +143,13 @@ sandbox `/dev` remains unchanged.
 ### Multi-directory projects
 
 Pass a TOML file to `@project` to start Pi in a synthetic `/project` directory.
-Each top-level key names a writable bind mount:
+Each top-level key names a bind mount. A plain path is writable; append `:ro`
+to mount it read-only:
 
 ```toml
 frontend = "../frontend"
 backend = "/home/me/src/backend"
-notes = "~/notes"
+notes = "~/notes:ro"
 ```
 
 ```sh
