@@ -63,11 +63,17 @@ def status() -> dict[str, list[dict[str, int | str]]]:
 if __name__ == "__main__":
     if len(sys.argv) == 1:
         server.run(transport="stdio")
-    elif len(sys.argv) == 3 and sys.argv[1] in ("open", "close"):
+    else:
         # Local extensions use the same broker without an MCP connection.
         try:
-            print(request(sys.argv[1], int(sys.argv[2])))
+            if sys.argv[1:] == ["status"]:
+                print(json.dumps(status()))
+            elif len(sys.argv) == 3 and sys.argv[1] in ("open", "close"):
+                print(request(sys.argv[1], int(sys.argv[2])))
+            else:
+                sys.exit(
+                    "Usage: pi-networking-mcp "
+                    "[status | open PORT | close PORT]"
+                )
         except (ToolError, ValueError) as error:
             sys.exit(str(error))
-    else:
-        sys.exit("Usage: pi-networking-mcp [open|close PORT]")

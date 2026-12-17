@@ -218,9 +218,10 @@ This does not revoke file portal grants.
 Ask Pi to publish a dev server port. The `networking` MCP server's `open`
 tool returns a URL such as `http://127.77.12.34:5173`. The server inside Pi must
 listen on `0.0.0.0` or its TAP address, not just `127.0.0.1`. Only TCP ports
-1024–65535 are supported, with up to 16 open per instance. Use `status` to see
-the current forwards, `close` to remove one, or `close_all` to remove all
-forwards for this Pi instance. Closing forwards does not stop the servers.
+1024–65535 are supported, with up to 16 open per instance. Run `/networking`
+to see this Pi instance's current forwards without starting a model turn.
+The MCP tools `status`, `close`, and `close_all` inspect or remove forwards.
+Closing forwards does not stop the servers.
 
 Each top-level wrapped Pi has its own host loopback address, so different
 instances can publish the same port. Nothing is published at startup. The
