@@ -202,7 +202,8 @@ in
             pkgs.brgenml1lpr
             pkgs.brlaser
             pkgs.canon-capt
-            pkgs.canon-cups-ufr2
+            # Disabled while the upstream FHS wrapper adds full GCC to the closure.
+            # pkgs.canon-cups-ufr2
             pkgs.carps-cups
             pkgs.cnijfilter2
             pkgs.cups-bjnp
