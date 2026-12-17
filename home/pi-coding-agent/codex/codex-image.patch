@@ -258,13 +258,13 @@
 +			}, signal);
 @@ -841 +642 @@
 -	const description = "Generate or edit an image through the OpenAI Codex subscription backend, with native background control. Responses is the default; images is an opt-in PNG-only transport. The backend selects the image model. Accepts up to five local or recent conversation images (20 MiB each, 50 MiB total). Requires /login codex-images or existing legacy Pi OAuth credentials; works with openai OAuth chat and does not require the Codex app or an API key. Network deadline: 5 minutes; output image limit: 32 MiB; backend text is limited to 4,000 characters.";
-+	const description = `Generate or edit an image through the OpenAI Codex subscription backend, with native background control. Responses is the default; images is an opt-in PNG-only transport. The backend selects the image model. Accepts up to five local or recent conversation images (20 MiB each, 50 MiB total). Uses the host-selected image account; configure it with pi-codex-auth on the host. Network deadline: 5 minutes; output image limit: 32 MiB; backend text is limited to 4,000 characters.`;
++	const description = `Generate or edit an image through the OpenAI Codex subscription backend, with native background control. Responses is the default; images is an opt-in PNG-only transport. The backend selects the image model. Accepts up to five local or recent conversation images (20 MiB each, 50 MiB total). Uses the host Codex login. Network deadline: 5 minutes; output image limit: 32 MiB; backend text is limited to 4,000 characters.`;
 --- a/skills/imagegen/SKILL.md
 +++ b/skills/imagegen/SKILL.md
 @@ -36,2 +36 @@
 -- Image login is separate from chat: use `/login codex-images` and complete the ChatGPT OAuth flow in Pi. The Codex app is not required. Existing legacy Pi `openai-codex` OAuth can be a fallback; new `openai` plan-sharing chat OAuth cannot generate images. Never ask the user to paste login URLs or tokens into chat.
 -- Legacy OAuth is used only when owned image credentials are absent. Configured but unusable `codex-images` credentials block fallback; repair that login instead of switching accounts.
-+- Image login is separate from chat. Use `pi-codex-auth image-login work` (or `personal`) in a host terminal; the host menu selects the image account. Never ask the user to paste login URLs or tokens into chat.
++- Images use the same host Codex login as chat. Never ask the user to paste login URLs or tokens into chat.
 @@ -40 +39 @@
 -- The default routing model is `gpt-6-astra` while Pi's `openai-codex` catalog lists it; otherwise the extension picks a listed `openai-codex` model. Explicit tool parameters and configuration values override this default.
 +- The default routing model is `gpt-6-astra` while Pi's `codex-host` catalog lists it; otherwise the extension picks a listed `codex-host` model. Explicit tool parameters and configuration values override this default.

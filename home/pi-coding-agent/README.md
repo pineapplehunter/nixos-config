@@ -8,7 +8,7 @@ Start at `default.nix` for the Home Manager module. Source layout:
 
 - `sandbox.nix` assembles the wrapper and its PATH; the launcher and D-Bus clients live in `pineapplehunter/wrapper/`.
 - `pi-update.nix` packages the resource updater. `mcp.nix` registers enabled MCP servers and supplies their bus names to the wrapper.
-- `codex/` contains the host broker, auth command, image integration, and their packaging.
+- `codex/` contains the host broker, image integration, and their packaging.
 - `pineapplehunter/tools/subagents/` contains the subagent launcher and runner.
 - The remaining service modules configure clipboard, Git signing, GitHub fetch, the Nix proxy, and Pi Remote tickets.
 
@@ -273,56 +273,42 @@ sudo systemctl start upki-fetch.service
 
 ## Host Codex chat
 
-The Linux Pi wrapper enables the socket-activated broker and installs the
-host-only `pi-codex-auth` command by default. Set
+The Linux Pi wrapper enables the socket-activated broker by default. Set
 `programs.pi-coding-agent.codexHost.enable = false;` to opt out.
 After applying Home Manager, run in a **host terminal**:
 
 ```sh
+state="$HOME/.local/state/pi-codex-host"
+install -d -m 700 "$state"
+BUBBLEUNWRAP=1 pi --agent-dir "$state" auth login openai-codex
 systemctl --user start pi-codex-host.socket
-pi-codex-auth login work
-pi-codex-auth status
 pi-update --local /path/to/pi-customizations
 ```
 
-Start a fresh `pi` and choose a model under **Codex (host)**
-in `/model`. Run `pi-codex-auth` on the host to manage the account logins and
-Auto reserve. Log in to Personal separately with `pi-codex-auth login personal`.
-The reserve defaults to 15%.
-
-Choose Personal, Work, or Auto in `/codex-route`. Enter changes just the
-current session and is restored on resume. Ctrl+S also saves the highlighted
-route as the default for sessions without an explicit choice. To set a
-default model, use Ctrl+S separately in `/model`.
-
-Auto is offered when both logins are configured. It uses Personal only
-while its five-hour allowance is above the reserve, otherwise it tries
-Work. If Work is unavailable it won't dip into the reserve. A Personal
-quota error can switch to Work only before the response starts. The
-providers refresh the host's public Codex catalog at startup and through
-Pi's model refresh, so newly published
-models are not limited to the catalog bundled with Pi. Offline startup uses
+Start a fresh `pi` and choose **Codex (host)** in `/model`. Use Ctrl+S there
+if you want to make it the default. Chat, hosted search, and images use the
+same host login. Pi refreshes the host's Codex catalog at startup and through
+Pi's model refresh. Offline startup uses
 the broker's current catalog; a failed refresh retains it and reports a warning.
 After rebuilding broker code, restart `pi-codex-host.service` on the host,
 update customizations, and restart Pi. Stop or restart the socket only from
 the host.
 
 For chat failures, run `journalctl --user -u pi-codex-host.service --since '15 min ago'`
-on the host. The `Codex chat failure` entry includes the account, upstream
+on the host. The `Codex chat failure` entry includes the model, upstream
 HTTP status (if received), and whether streaming started, but not raw upstream
 errors or credentials. For chat failures, Pi shows the provider's structured HTTP or stream error
 code and display message, or its incomplete reason, when supplied. These details are not
 written to the journal. A generic error means the broker had no display detail;
 it does not by itself indicate a policy refusal.
 
-Account credentials live under `~/.local/state/pi-codex-host/`, outside
+Credentials live in `~/.local/state/pi-codex-host/auth.json`, outside
 the normal sandbox mounts. Do not expose that directory via a project mount,
 portal, or wrapper allow flag. Only the broker's runtime socket directory
 is mounted, read-only; the broker cannot execute tools or read the workspace.
 Broker-enabled plain `pi` can run `codex-host/<model>` subagent presets,
-including with `--no-inherit-resources`. Select one explicitly in `/subagents`;
-the launcher does not rewrite presets or pass the parent's route to a new
-child. See the [subagent guide](pineapplehunter/tools/subagents/SUBAGENTS.md).
+including with `--no-inherit-resources`. Select one explicitly in `/subagents`.
+See the [subagent guide](pineapplehunter/tools/subagents/SUBAGENTS.md).
 
 Brokered `web_search` and `source_check` require the pinned `pi-web-access`
 0.48.0 patch. See `extensions/codex-host/web/README.md` in pi-customizations
@@ -333,41 +319,23 @@ in `~/.pi/agent/settings.json`, and the separate patched package path must
 also be listed. Restore those entries and reload Pi rather than adding
 credentials to the sandbox. `pi-update` preserves this manual override.
 
-Hosted search follows `/codex-route` and does not fall back to paid OpenAI.
-Independent search providers, page fetching, and the GitHub shim are unchanged.
+Hosted search does not fall back to paid OpenAI. Independent search providers,
+page fetching, and the GitHub shim are unchanged.
 
-`/usage` and the footer show the active host Codex account. In Auto, send a
-prompt first so the broker can report which account it used. `/usage` can
-check and redeem earned reset credits after a Pi confirmation; the host
-binds the selection to the displayed account and credit and does not retry
-redemption.
+`/usage` shows subscription limits and can redeem earned reset credits after
+confirmation. The broker ties a reset selection to the login and credit and
+does not retry redemption.
 
-`/fast` checks whether the current model and account support priority
-requests before enabling them. It starts off and turns off when you
-change model, route, or session. Auto checks support again on whichever
-account it selects, including Work on fallback; it won't silently send a
-standard request instead. Priority can use more quota.
+`/fast` checks whether the host login supports priority for the current model.
+The broker rechecks before sending and will not silently send a standard
+request instead. Priority can use more quota.
 
 ## Codex image generation
 
 With `codexHost` enabled, the Linux wrapper ships the broker-only
-`pi-codex-image-gen` tools. In a host terminal,
-open `pi-codex-auth` and choose **Work images** or **Personal images** to manage
-sign-ins. **Set image route** selects which sign-in to use, or turns routing off.
-You can also use:
-
-```sh
-pi-codex-auth image-login work
-pi-codex-auth images work       # work (default), personal, or off
-pi-codex-auth status
-```
-
-Image logins are separate from chat and stored under
-`~/.local/state/pi-codex-host/images/`. The selected image account is
-independent of the chat model or route. If it is unconfigured or Off, Pi
-does not fall back to another account or a local login. Image files are read
-and saved in the sandbox; the host
-receives only the request and reference bytes.
+`pi-codex-image-gen` tools. They use the same host login as chat. Image files
+are read and saved in the sandbox; the host receives only the request and
+reference bytes.
 
 ## Authenticated GitHub fetching
 

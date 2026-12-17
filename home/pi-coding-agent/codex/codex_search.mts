@@ -1,8 +1,8 @@
 // Host-only hosted search. The client cannot supply any upstream transport options.
-import { isRoute, list, record } from "./codex_protocol.mts";
+import { list, record } from "./codex_protocol.mts";
 const ENDPOINT = "https://chatgpt.com/backend-api/codex/responses";
 export const SEARCH_BODY_LIMIT = 48 * 1024;
-const KEYS = new Set(["route", "query", "model", "numResults", "recencyFilter", "domainFilter"]);
+const KEYS = new Set(["query", "model", "numResults", "recencyFilter", "domainFilter"]);
 const RECENCY = { day: "24 hours", week: "week", month: "month", year: "year" };
 const DOMAIN =
   /^-?(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
@@ -14,9 +14,8 @@ function isRecency(value: unknown): value is keyof typeof RECENCY {
 export function searchParameters(value: unknown) {
   const data = record(value);
   if (!data || Object.keys(data).some((key) => !KEYS.has(key))) return;
-  const { route, query, model, numResults, recencyFilter, domainFilter } = data;
+  const { query, model, numResults, recencyFilter, domainFilter } = data;
   if (
-    !isRoute(route) ||
     typeof query !== "string" ||
     !query.trim() ||
     query.length > 4_000 ||
@@ -39,7 +38,6 @@ export function searchParameters(value: unknown) {
     return;
   const domains = [...new Set(filters.filter(isDomain).map((domain) => domain.toLowerCase()))];
   return {
-    route,
     query,
     model,
     recencyFilter,
@@ -71,12 +69,10 @@ export function searchModel<T extends { id: string; api: string }>(
 
 export class SearchError extends Error {
   readonly status: number;
-  readonly retryableQuota: boolean;
 
-  constructor(status: number, message: string, retryableQuota = false) {
+  constructor(status: number, message: string) {
     super(message);
     this.status = status;
-    this.retryableQuota = retryableQuota;
   }
 }
 const invalidOutput = () =>
@@ -86,7 +82,7 @@ function checkedOutput(value: unknown, items: unknown[] = [], searchSeen = false
   const payload = record(value);
   const outputItems = list(payload?.output);
   if (!payload || payload.error || (payload.status && payload.status !== "completed")) {
-    throw upstreamFailure(payload?.error, searchSeen || items.length > 0 || outputItems.length > 0);
+    throw upstreamFailure(payload?.error);
   }
   const output = outputItems.length ? outputItems : items;
   if (
@@ -103,14 +99,14 @@ function checkedOutput(value: unknown, items: unknown[] = [], searchSeen = false
   return output;
 }
 
-function upstreamFailure(value: unknown, started: boolean) {
+function upstreamFailure(value: unknown) {
   const error = record(value);
   const marker =
     error &&
     [error.code, error.type].find(
       (value) => typeof value === "string" && /usage.limit|rate.limit|quota/i.test(value),
     );
-  return marker ? new SearchError(429, "Codex usage limit reached.", !started) : invalidOutput();
+  return marker ? new SearchError(429, "Codex usage limit reached.") : invalidOutput();
 }
 
 async function responseOutput(response: Response) {
@@ -127,7 +123,6 @@ async function responseOutput(response: Response) {
 
   const items: unknown[] = [];
   let completed: unknown;
-  let started = false;
   let searchSeen = false;
   for (const frame of text.split(/\r?\n\r?\n/)) {
     const data = frame
@@ -139,21 +134,14 @@ async function responseOutput(response: Response) {
     const event = record(JSON.parse(data));
     switch (event?.type) {
       case "error":
-        throw upstreamFailure(event.error ?? event, started);
+        throw upstreamFailure(event.error ?? event);
       case "response.failed":
-      case "response.incomplete": {
-        const response = record(event.response);
-        throw upstreamFailure(response?.error, started || list(response?.output).length > 0);
-      }
-      case "response.output_text.delta":
-      case "response.output_item.added":
-        started = true;
-        break;
+      case "response.incomplete":
+        throw upstreamFailure(record(event.response)?.error);
       case "response.web_search_call.completed":
-        started = searchSeen = true;
+        searchSeen = true;
         break;
       case "response.output_item.done": {
-        started = true;
         items.push(event.item);
         const item = record(event.item);
         if (item?.type === "web_search_call" && item.status === "completed") searchSeen = true;
@@ -289,7 +277,7 @@ export async function codexSearch(
     });
     if (!response.ok) {
       await response.body?.cancel();
-      if (response.status === 429) throw new SearchError(429, "Codex usage limit reached.", true);
+      if (response.status === 429) throw new SearchError(429, "Codex usage limit reached.");
       if ([401, 403].includes(response.status))
         throw new SearchError(response.status, "Host Codex search authorization failed.");
       throw new SearchError(502, "Codex hosted web search request failed.");

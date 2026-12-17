@@ -21,7 +21,6 @@
         programs.pi-coding-agent.codexHost.enable = lib.mkDefault true;
 
         home = lib.mkIf enabled {
-          packages = [ (import ./codex-auth.nix { inherit pkgs codexHost state; }) ];
           file = {
             ".pi/agent/extensions/codex-host-images.ts".text =
               ''export { default } from "${codexImages}/index.ts";'';

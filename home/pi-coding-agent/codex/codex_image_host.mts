@@ -1,15 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { hasCode, isAccount, list, record, type Account } from "./codex_protocol.mts";
-import { ModelRuntime } from "@PI_RUNTIME@/index.js";
-import { runAuthLogin } from "@PI_RUNTIME@/cli/auth-login.js";
-import { createProcessLoginTerminal } from "@PI_RUNTIME@/cli/auth-terminal.js";
-import {
-  extractImageAccountId,
-  imageAuthProvider,
-  IMAGE_AUTH_PROVIDER,
-} from "@IMAGE_PACKAGE@/src/image-oauth.js";
+import { list, record } from "./codex_protocol.mts";
 import { buildImagesRequest } from "@IMAGE_PACKAGE@/src/images-request.js";
 import {
   MAX_IMAGE_BYTES,
@@ -22,46 +12,6 @@ const MAX_INPUT = 50 * MiB;
 export const IMAGE_BODY_LIMIT = 4 * Math.ceil(MAX_INPUT / 3) + 512 * 1024;
 const BASE = "https://chatgpt.com/backend-api/codex";
 const DEFAULT_MODEL = "gpt-6-astra";
-
-async function imageRuntime(dir: string) {
-  const runtime = await ModelRuntime.create({
-    authPath: join(dir, "auth.json"),
-    modelsPath: null,
-    refreshOnCreate: false,
-  });
-  runtime.registerNativeProvider(imageAuthProvider);
-  return runtime;
-}
-
-export async function imageAuth(operation: string, dir: string) {
-  const runtime = await imageRuntime(dir);
-  if (operation === "status") {
-    const ready = (await runtime.checkAuth(IMAGE_AUTH_PROVIDER))?.type === "oauth";
-    console.log(ready ? "configured" : "not configured");
-    return ready ? 0 : 1;
-  }
-  if (operation === "logout") {
-    await runtime.logout(IMAGE_AUTH_PROVIDER);
-    return 0;
-  }
-  if (operation !== "login") return 2;
-  const controller = new AbortController();
-  const interrupt = () => controller.abort();
-  process.on("SIGINT", interrupt);
-  try {
-    return await runAuthLogin([IMAGE_AUTH_PROVIDER], {
-      modelRuntime: runtime,
-      agentDir: dir,
-      cwd: dir,
-      signal: controller.signal,
-      getDeviceId: randomUUID,
-      terminal: createProcessLoginTerminal(interrupt),
-    });
-  } finally {
-    process.off("SIGINT", interrupt);
-    await runtime.settleCredentialWrites();
-  }
-}
 
 type InputImage = { mimeType: "image/png" | "image/jpeg" | "image/webp"; data: string };
 
@@ -92,28 +42,15 @@ function validImage(input: unknown): { image: InputImage; size: number } | undef
 
 const failure = (status: number, error: string) => [status, { error }] as const;
 
-type ImageRuntime = Pick<ModelRuntime, "checkAuth" | "getAuth">;
-
 export function createImageHandler(
-  state: string,
   findModel: (id: string) => unknown,
-  openRuntime: (dir: string) => Promise<ImageRuntime> = imageRuntime,
+  getAuth: (signal: AbortSignal) => Promise<{ token: string; accountId: string } | undefined>,
 ) {
-  const runtimes = new Map<Account, Promise<ImageRuntime>>();
   let active = 0;
   return async (readBody: () => Promise<unknown>, signal: AbortSignal) => {
     if (active >= 2) return failure(429, "Image broker is busy. No generation request was made.");
     active++;
     try {
-      const account = await readFile(join(state, "image-account"), "utf8").then(
-        (value) => value.trim(),
-        (error: unknown) => {
-          if (hasCode(error, "ENOENT")) return "work";
-          throw error;
-        },
-      );
-      if (!isAccount(account))
-        return failure(503, "Host image generation is off. Configure pi-codex-auth on the host.");
       const {
         prompt,
         background,
@@ -160,27 +97,9 @@ export function createImageHandler(
           "Unknown Codex routing model. Refresh the model catalog or omit the model override.",
         );
       }
-      let pending = runtimes.get(account);
-      if (!pending) {
-        pending = openRuntime(join(state, "images", account)).catch((error: unknown) => {
-          runtimes.delete(account);
-          throw error;
-        });
-        runtimes.set(account, pending);
-      }
-      const runtime = await pending;
-      let token: string | undefined;
-      let accountId: string | undefined;
-      try {
-        if ((await runtime.checkAuth(IMAGE_AUTH_PROVIDER, { signal }))?.type === "oauth") {
-          token = (await runtime.getAuth(IMAGE_AUTH_PROVIDER, { signal }))?.auth.apiKey;
-          if (token) accountId = extractImageAccountId(token);
-        }
-      } catch {
-        /* No credential diagnostics cross the socket. */
-      }
-      if (!token || !accountId)
-        return failure(401, `Run pi-codex-auth image-login ${account} on the host.`);
+      const auth = await getAuth(signal).catch(() => undefined);
+      if (!auth) return failure(401, "Host Codex login unavailable. Sign in from a host terminal.");
+      const { token, accountId } = auth;
       const images = transport === "images";
       const endpoint = images
         ? `${BASE}/images/${inputImages.length ? "edits" : "generations"}`
@@ -234,7 +153,7 @@ export function createImageHandler(
         void response.body?.cancel().catch(() => {});
         return failure(
           response.status,
-          `Codex Images rejected the ${account} request (HTTP ${response.status}). No retry was made.`,
+          `Codex Images rejected the request (HTTP ${response.status}). No retry was made.`,
         );
       }
       const parsed = await (images ? parseCodexImages : parseCodexSse)(response, signal, [

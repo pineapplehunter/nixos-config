@@ -162,15 +162,6 @@ def validate_codex_handoff(options, agent_source):
         for path in (agent_source, Path.home() / ".pi")
     ):
         raise ValueError("Pi resources and the project mount must be separate")
-    # The child will cover this file, never follow a link to another mount.
-    default = agent_source / "codex-route-default"
-    try:
-        mode = default.lstat().st_mode
-    except FileNotFoundError:
-        pass
-    else:
-        if not stat.S_ISREG(mode):
-            raise ValueError("codex-route-default must be a regular file")
 
 
 def nix_proxy_directory():
@@ -274,11 +265,6 @@ def sandbox_command(options, state, agent_source):
         if options.codex_fast:
             environment[CODEX_FAST_ENV] = options.codex_fast
         bwrap.append(["--ro-bind", str(CODEX_SOCKET), str(CODEX_SOCKET)])
-        # stdin is /dev/null in run_child: cover the global route with an
-        # empty regular file without reading or modifying the parent default.
-        bwrap.append([
-            "--ro-bind-data", "0", str(agent_source / "codex-route-default"),
-        ])
     for key, value in environment.items():
         bwrap.append(["--setenv", key, value])
     instructions = CHILD_INSTRUCTIONS
@@ -292,9 +278,8 @@ def sandbox_command(options, state, agent_source):
         )
     if options.codex_host:
         instructions += (
-            "\nHost Codex uses the parent's broker socket, not its login or "
-            "route. New sessions use the broker's default routing; resumed "
-            "sessions can retain their own route choice.\n"
+            "\nHost Codex uses the parent's broker socket, not credentials "
+            "inside the sandbox.\n"
         )
     if options.context:
         instructions += "\n## Additional context\n\n" + options.context + "\n"

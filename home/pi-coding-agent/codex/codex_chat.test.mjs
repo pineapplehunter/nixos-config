@@ -23,7 +23,7 @@ const item = { type: 'message', id: 'a', content: [] };
 const refusal = 'Fixture refusal';
 
 function chat(socketPath, options = {}, signal) {
-  const body = JSON.stringify({ model: model.id, route: 'work', messages: [], ...options });
+  const body = JSON.stringify({ model: model.id, messages: [], ...options });
   return new Promise((resolve, reject) => {
     const req = request({ socketPath, signal, method: 'POST', path: '/v1/chat', headers: { 'Content-Length': Buffer.byteLength(body) } }, async res => {
       try {
@@ -38,7 +38,7 @@ function chat(socketPath, options = {}, signal) {
 
 test('brokered chat versus native Pi: requests, streams, status, redaction, retries and cancellation', async t => {
   const socket = `./chat-${process.pid}.sock`;
-  const server = broker({ work: runtime, personal: runtime }).listen(socket);
+  const server = broker(runtime).listen(socket);
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
   const journal = t.mock.method(console, 'warn', () => {});
@@ -69,8 +69,8 @@ test('brokered chat versus native Pi: requests, streams, status, redaction, retr
     ['HTTP quota', http(429, {error:{code:'usage_limit_reached',plan_type:'plus'}})],
     ['include provider code', http(400, {error:{code:'policy',message:'Fixture rejection'}}), 'policy: Fixture rejection'],
     ['redact credentials', sse({type:'error',message:`Fixture ${apiKey} ${account}`}), 'Codex error: Fixture [redacted] [redacted]'],
-    ['hide unstructured event', sse({type:'error',diagnostics:'private-diagnostic'}), 'Codex work request failed.'],
-    ['hide raw HTTP body', () => new Response('private-diagnostic',{status:400}), 'Codex work request rejected (HTTP 400).'],
+    ['hide unstructured event', sse({type:'error',diagnostics:'private-diagnostic'}), 'Codex request failed.'],
+    ['hide raw HTTP body', () => new Response('private-diagnostic',{status:400}), 'Codex request rejected (HTTP 400).'],
   ]) {
     reply = fixture;
     const direct = runtime.streamSimple(model, {messages:[]}, {transport:'sse'});
@@ -79,7 +79,7 @@ test('brokered chat versus native Pi: requests, streams, status, redaction, retr
     const native = await direct.result();
     const events = await chat(socket);
     assert.deepEqual(events.filter(e=>!e.type.startsWith('codex-')).map(e=>[e.type,e.delta]), nativeEvents, name);
-    assert.deepEqual(events.filter(e=>e.type==='codex-account'), [{type:'codex-account',account:'work'}]);
+    assert.ok(events.filter(e=>e.type.startsWith('codex-')).every(e=>e.type==='codex-status'));
     const last = events.at(-1);
     const actual = last.error ?? last.message;
     assert.equal(actual.stopReason, native.stopReason, name);
@@ -137,7 +137,7 @@ test('native WebSocket continuation, replay, credential isolation and guarded SS
   let login = apiKey;
   const rt = {...runtime, getAuth: async () => ({auth: {apiKey:login}})};
   const socket = `./ws-${process.pid}.sock`;
-  const server = broker({work:rt,personal:rt}).listen(socket);
+  const server = broker(rt).listen(socket);
   await once(server,'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
   t.after(() => closeOpenAICodexWebSocketSessions());

@@ -13,7 +13,6 @@ let
     PI_CODEX_API = "${piRoot}/node_modules/@earendil-works/pi-ai/dist/api/openai-codex-responses.js";
   };
   image = pkgs.replaceVars ./codex_image_host.mts {
-    PI_RUNTIME = "${piRoot}/dist";
     IMAGE_PACKAGE = codexImages;
   };
   tsconfig = pkgs.replaceVars ./codex-tsconfig.json {
@@ -38,6 +37,7 @@ pkgs.runCommand "pi-codex-host" {
     node --check "$file"
   done
   cp ${chatTest} codex_chat.test.mjs
-  node --test codex_chat.test.mjs
+  cp ${./codex_search.test.mjs} codex_search.test.mjs
+  node --test codex_chat.test.mjs codex_search.test.mjs
   install -Dm644 -t "$out" ./*.mts
 ''

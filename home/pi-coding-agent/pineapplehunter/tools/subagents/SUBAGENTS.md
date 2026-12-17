@@ -54,26 +54,22 @@ fresh session and supply reference files in the workspace or task document.
 ## Host Codex preset handoff
 
 Start broker-enabled plain `pi` and use `/subagents` to explicitly choose a
-`codex-host/<model>` preset. No CLI account or socket path is needed. The
+`codex-host/<model>` preset. No socket path is needed. The
 launcher accepts only the normal wrapper's `PI_CODEX_HOST_SOCKET` pointing to
 `/run/pi-codex-host/broker.sock`. It checks the socket at submission and again
 in the queued worker. An internal boolean marks the authorization in the
-queued command; no credential, route or socket override is stored in session
+queued command; no credential or socket override is stored in session
 metadata. Only the socket inode is mounted read-only, not its directory;
 non-`codex-host` presets do not receive it. Host broker account files are not
 mounted. Existing Pi settings and independent Pi logins still follow the
 ordinary resource-overlay rules below.
 
-A fresh brokered child does not inherit the parent's `/codex-route` selection
-or saved default. It uses the broker's default route (Auto with both accounts,
-otherwise the available single-account route). The sandbox masks
-`codex-route-default` without modifying the parent file. A brokered resume can
-restore the **child's own** route from its native history. Mounting only the
-socket inode means a running worker may lose access if the host replaces the
-socket; resume from a fresh parent sandbox if needed.
+Children use the same host broker login. Mounting only the socket inode means
+that a running worker may lose access if the host replaces the socket; resume
+from a fresh parent sandbox if needed.
 
 Each launch or resume snapshots the parent's Fast preference at submission.
-The child checks its own model and route and stays on standard speed if Fast
+The child checks its own model and stays on standard speed if Fast
 can't be verified. A dated `/fast default YYYY-MM-DD` keeps its expiry in the
 child. Turning Fast off with `/fast` in the parent also opts out its future
 children for that session. Other providers are unaffected.

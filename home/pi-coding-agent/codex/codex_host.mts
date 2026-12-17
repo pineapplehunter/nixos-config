@@ -1,7 +1,6 @@
 // Host-only Codex transport. No agent session, extensions, or tool execution.
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { ModelRuntime, VERSION } from "@PI_RUNTIME@";
@@ -14,7 +13,7 @@ import type {
   ModelsApiStreamOptions,
   SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
-import { createImageHandler, IMAGE_BODY_LIMIT, imageAuth } from "./codex_image_host.mts";
+import { createImageHandler, IMAGE_BODY_LIMIT } from "./codex_image_host.mts";
 import {
   codexSearch,
   searchModel,
@@ -22,16 +21,7 @@ import {
   SearchError,
   SEARCH_BODY_LIMIT,
 } from "./codex_search.mts";
-import {
-  ACCOUNTS,
-  hasCode,
-  isAccount,
-  isRoute,
-  list,
-  record,
-  type Account,
-  type Route,
-} from "./codex_protocol.mts";
+import { list, record } from "./codex_protocol.mts";
 
 const UPSTREAM = "openai-codex";
 const MAX_BODY = 32 * 1024 * 1024;
@@ -68,53 +58,6 @@ async function requestBody(req: IncomingMessage, limit = MAX_BODY): Promise<unkn
 
 const USAGE_LIMIT = /usage.limit|rate.limit|quota|\b429\b/i;
 
-export function quotaState(payload: unknown, model: Pick<ChatModel, "id" | "name">) {
-  const report = record(payload);
-  const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const keys = [normalize(model.id), normalize(model.name)];
-  const variants = [model.id, model.name]
-    .map((value) => value.toLowerCase().match(/codex[-\s]+([a-z0-9]+)/)?.[1])
-    .filter((value) => value !== undefined);
-  const extras = list(report?.additional_rate_limits).flatMap((value) => {
-    const item = record(value);
-    const key = item?.metered_feature ?? item?.limit_name;
-    return typeof key === "string" ? [{ key, limits: item?.rate_limit }] : [];
-  });
-  const exact = extras.filter(({ key }) => keys.includes(normalize(key)));
-  const matched = extras.filter(({ key }) =>
-    variants.some((variant) =>
-      key
-        .toLowerCase()
-        .split(/[^a-z0-9]+/)
-        .includes(variant),
-    ),
-  );
-  const groups = [
-    report?.rate_limit,
-    ...(exact.length ? exact : matched.length === 1 ? matched : []).map(({ limits }) => limits),
-  ].map(record);
-  if (!groups.every((group) => group !== undefined)) return;
-  // Fail closed for Personal when the five-hour window or its usage is unknown.
-  const windows = groups
-    .flatMap((group) => [group.primary_window, group.secondary_window])
-    .map(record)
-    .filter((window) => window !== undefined);
-  const used = (window: Record<string, unknown>) => {
-    const value = numeric(window.used_percent);
-    return value >= 0 ? value : NaN;
-  };
-  const fiveHour = windows.filter(
-    (window) => numeric(window.window_minutes ?? numeric(window.limit_window_seconds) / 60) === 300,
-  );
-  const remaining = Math.min(...fiveHour.map((window) => Math.max(0, 100 - used(window))));
-  return {
-    blocked:
-      groups.some((group) => group.allowed === false || group.limit_reached === true) ||
-      windows.some((window) => used(window) >= 100),
-    remaining: Number.isFinite(remaining) ? remaining : undefined,
-  };
-}
-
 const WHAM = "https://chatgpt.com/backend-api/wham";
 const RESET = `${WHAM}/rate-limit-reset-credits`;
 
@@ -130,6 +73,8 @@ async function accountAuth(runtime: Runtime, signal: AbortSignal) {
   const subject =
     account?.chatgpt_user_id ?? claims?.sub ?? createHash("sha256").update(token).digest("hex");
   return {
+    token,
+    accountId,
     identity: JSON.stringify([accountId, subject]),
     headers: {
       Authorization: `Bearer ${token}`,
@@ -139,9 +84,7 @@ async function accountAuth(runtime: Runtime, signal: AbortSignal) {
   };
 }
 
-type UsageResult = { payload?: unknown; denied?: boolean; limited?: boolean };
-
-async function usage(runtime: Runtime, signal: AbortSignal): Promise<UsageResult | undefined> {
+async function usage(runtime: Runtime, signal: AbortSignal): Promise<unknown> {
   try {
     const auth = await accountAuth(runtime, signal);
     if (!auth) return;
@@ -150,12 +93,10 @@ async function usage(runtime: Runtime, signal: AbortSignal): Promise<UsageResult
       redirect: "error",
       signal,
     });
-    if (response.ok) return { payload: await response.json() };
+    if (response.ok) return await response.json();
     await response.body?.cancel();
-    if (response.status === 401 || response.status === 403) return { denied: true };
-    if (response.status === 429) return { limited: true };
   } catch {
-    /* Missing quota data must not spend the personal reserve. */
+    /* No upstream diagnostics or credential errors cross the socket. */
   }
   return undefined;
 }
@@ -230,22 +171,16 @@ const fastFingerprint = (authorization: string | null) =>
 type Capability = "unknown" | "unsupported" | "supported";
 type FastCheck =
   { capability: "unknown" | "unsupported" } | { capability: "supported"; fingerprint: string };
-type FastSupport = Extract<FastCheck, { capability: "supported" }>;
 
-function fastDirectory() {
-  // At most one entry per host runtime; never persisted.
-  const cache = new Map<
-    Runtime,
-    { fingerprint: string; expires: number; tiers: Map<string, Capability> }
-  >();
-  return async (runtime: Runtime, model: ChatModel, signal: AbortSignal): Promise<FastCheck> => {
+function fastDirectory(runtime: Runtime) {
+  let entry: { fingerprint: string; expires: number; tiers: Map<string, Capability> } | undefined;
+  return async (model: ChatModel, signal: AbortSignal): Promise<FastCheck> => {
     const bounded = AbortSignal.any([signal, AbortSignal.timeout(5_000)]);
     try {
       const auth = await accountAuth(runtime, bounded);
       bounded.throwIfAborted();
       if (!auth) return { capability: "unknown" };
       const fingerprint = fastFingerprint(auth.headers.Authorization);
-      let entry = cache.get(runtime);
       if (entry?.fingerprint !== fingerprint || entry.expires <= Date.now()) {
         const response = await fetch(CODEX_DIRECTORY, {
           headers: auth.headers,
@@ -281,7 +216,6 @@ function fastDirectory() {
         }
         bounded.throwIfAborted();
         entry = { fingerprint, expires: Date.now() + 5 * 60_000, tiers };
-        cache.set(runtime, entry);
       }
       const capability = entry.tiers.get(model.id) ?? "unknown";
       return capability === "supported" ? { capability, fingerprint } : { capability };
@@ -291,10 +225,10 @@ function fastDirectory() {
   };
 }
 
-const fastUnavailable = (account: Account, capability: Capability, model: ChatModel) =>
+const fastUnavailable = (capability: Capability, model: ChatModel) =>
   capability === "unsupported"
-    ? `Codex ${account} does not advertise Fast for ${model.id}. Use /fast to turn it off or choose another route.`
-    : `Could not verify Codex Fast for ${model.id} on ${account}. Use /fast to turn it off or try again.`;
+    ? `Codex does not advertise Fast for ${model.id}. Use /fast to turn it off.`
+    : `Could not verify Codex Fast for ${model.id}. Use /fast to turn it off or try again.`;
 
 function priorityReasoning(model: ChatModel, level: Reasoning | undefined) {
   if (!model.reasoning || !level || level === "off") return undefined;
@@ -357,94 +291,54 @@ async function httpFailure(response: Response): Promise<string | undefined> {
   return undefined;
 }
 
-function streamError(message: AssistantMessage, account: Account, status: number | undefined) {
+function streamError(message: AssistantMessage, status: number | undefined) {
   // Preserve Pi's retry signal without forwarding upstream text, headers or diagnostics.
   const error = message.errorMessage ?? "";
   if (/context.length|context window|too many tokens/i.test(error))
     return "context_length_exceeded";
   if (status === 429 || USAGE_LIMIT.test(error)) return "Codex usage limit reached.";
-  if (status === 403) return `Codex ${account} request forbidden (HTTP 403).`;
+  if (status === 403) return "Codex request forbidden (HTTP 403).";
   if (status === 401 || /\b401\b|unauthoriz|authentication/i.test(error)) {
-    return `Codex ${account} authentication failed. Run pi-codex-auth login ${account} on the host.`;
+    return "Codex authentication failed. Sign in again from a host terminal.";
   }
-  if (status === 408) return `Codex ${account}: upstream request timed out (HTTP 408).`;
+  if (status === 408) return "Codex: upstream request timed out (HTTP 408).";
   if (status !== undefined && status >= 500)
-    return `Codex ${account}: upstream server error (HTTP ${status}).`;
+    return `Codex: upstream server error (HTTP ${status}).`;
   if (status !== undefined && status >= 400)
-    return `Codex ${account} request rejected (HTTP ${status}).`;
+    return `Codex request rejected (HTTP ${status}).`;
   if (isRetryableAssistantError(message))
-    return `Codex ${account}: upstream server or connection error.`;
-  return `Codex ${account} request failed.`;
+    return "Codex: upstream server or connection error.";
+  return "Codex request failed.";
 }
 
-type BrokerOptions = {
-  readReserve?: () => Promise<number>;
-  readUsage?: typeof usage;
-  state?: string;
-};
-type ResetTicket = { account: Account; identity: string; creditId?: string; until: number };
+type ResetTicket = { identity: string; creditId?: string; until: number };
 
-export function broker(
-  runtimes: Record<Account, Runtime>,
-  { readReserve = async () => 15, readUsage = usage, state }: BrokerOptions = {},
-) {
-  const runtime = runtimes.work; // Catalog metadata is public and shared across accounts.
-  const authReady = async (account: Account, signal?: AbortSignal) => {
+const LOGIN_REQUIRED = "Host Codex login unavailable. Sign in from a host terminal.";
+
+export function broker(runtime: Runtime) {
+  const authReady = async (signal: AbortSignal) => {
     try {
-      return (await runtimes[account].checkAuth(UPSTREAM, { signal }))?.type === "oauth";
+      return (await runtime.checkAuth(UPSTREAM, { signal }))?.type === "oauth";
     } catch {
       return false;
     }
   };
-  const routes = async (signal: AbortSignal): Promise<Route[]> => {
-    const ready = await Promise.all(ACCOUNTS.map((account) => authReady(account, signal)));
-    const configured = ACCOUNTS.filter((_, index) => ready[index]);
-    return configured.length === 2 ? [...configured, "auto"] : configured;
-  };
-  const quota = async (account: Account, model: ChatModel, signal: AbortSignal) => {
-    const result = await readUsage(
-      runtimes[account],
-      AbortSignal.any([signal, AbortSignal.timeout(5_000)]),
-    );
-    signal.throwIfAborted();
-    return {
-      ...quotaState(result?.payload, model),
-      denied: result?.denied,
-      limited: result?.limited,
-    };
-  };
-  let personalBlockedUntil = 0;
-  async function workAvailable(model: ChatModel, signal: AbortSignal) {
-    if (!(await authReady("work", signal))) return false;
-    const { blocked, denied, limited } = await quota("work", model, signal);
-    return !blocked && !denied && !limited;
-  }
   let refreshing: ReturnType<Runtime["refresh"]> | undefined;
   const refreshCatalog = (force: boolean) => {
-    if (!refreshing) {
-      refreshing = authReady("work")
-        .then((ready) =>
-          (ready ? runtime : runtimes.personal).refresh({
-            providers: [UPSTREAM],
-            allowNetwork: true,
-            force,
-            signal: AbortSignal.timeout(10_000),
-          }),
-        )
-        .finally(() => {
-          refreshing = undefined;
-        });
-    }
+    refreshing ??= runtime.refresh({
+      providers: [UPSTREAM],
+      allowNetwork: true,
+      force,
+      signal: AbortSignal.timeout(10_000),
+    }).finally(() => { refreshing = undefined; });
     return refreshing;
   };
-  const readFast = fastDirectory();
+  const readFast = fastDirectory(runtime);
   const tickets = new Map<string, ResetTicket>();
-  const image =
-    state &&
-    createImageHandler(
-      state,
-      (id) => runtime.getModel(UPSTREAM, id) ?? runtimes.personal.getModel(UPSTREAM, id),
-    );
+  const image = createImageHandler(
+    (id) => runtime.getModel(UPSTREAM, id),
+    async (signal) => await authReady(signal) ? accountAuth(runtime, signal) : undefined,
+  );
   return createServer({ requestTimeout: 15_000 }, async (req, res) => {
     const abort = new AbortController();
     res.once("close", () => abort.abort());
@@ -464,72 +358,25 @@ export function broker(
             warning = "Codex catalog refresh failed; using the last available catalog.";
           }
         }
-        const available = await routes(signal);
+        const ready = await authReady(signal);
         // No provider URLs, configuration, or auth values cross the socket.
-        const catalog = available.includes("work") ? runtime : runtimes.personal;
-        const models = catalog
-          .getModels(UPSTREAM)
+        const models = runtime.getModels(UPSTREAM)
           .map(({ headers, baseUrl, compat, ...model }) => model);
-        return json(res, 200, { routes: available, models, warning });
+        return json(res, 200, { ready, models, warning });
       }
       if (req.method !== "POST") return json(res, 404, { error: "Unknown operation." });
       if (req.url === "/v1/search") {
         const options = searchParameters(await requestBody(req, SEARCH_BODY_LIMIT));
         if (!options) return json(res, 400, { error: "Invalid Codex search parameters." });
         const bounded = AbortSignal.any([signal, AbortSignal.timeout(60_000)]);
-        const model = searchModel(
-          [...runtime.getModels(UPSTREAM), ...runtimes.personal.getModels(UPSTREAM)],
-          options.model,
-        );
+        const model = searchModel(runtime.getModels(UPSTREAM), options.model);
         if (!model)
           return json(res, 400, { error: "No matching Codex search model in the host catalog." });
-        let account = options.route;
-        if (account === "auto") {
-          const reserve = await readReserve();
-          const personal =
-            Date.now() >= personalBlockedUntil && (await authReady("personal", bounded))
-              ? await quota("personal", model, bounded)
-              : undefined;
-          if (
-            personal?.remaining !== undefined &&
-            personal.remaining > reserve &&
-            !personal.blocked &&
-            !personal.denied &&
-            !personal.limited
-          )
-            account = "personal";
-          else if (await workAvailable(model, bounded)) account = "work";
-          else
-            return json(res, 429, {
-              error: "Codex Auto: Work unavailable; the Personal reserve is protected.",
-            });
-        }
-        const runSearch = async (selected: Account) => {
-          bounded.throwIfAborted();
-          if (!(await authReady(selected, bounded)))
-            throw new SearchError(401, "Host Codex login unavailable.");
-          const auth = await accountAuth(runtimes[selected], bounded);
-          if (!auth) throw new SearchError(401, "Host Codex login unavailable.");
-          return codexSearch(model, options, auth, bounded);
-        };
         try {
-          let result;
-          try {
-            result = await runSearch(account);
-          } catch (error) {
-            if (
-              !(error instanceof SearchError) ||
-              !error.retryableQuota ||
-              options.route !== "auto" ||
-              account !== "personal"
-            )
-              throw error;
-            personalBlockedUntil = Date.now() + 60_000;
-            if (!(await workAvailable(model, bounded))) throw error;
-            account = "work";
-            result = await runSearch(account);
-          }
-          return json(res, 200, { ...result, account });
+          const auth = await authReady(bounded) ? await accountAuth(runtime, bounded) : undefined;
+          bounded.throwIfAborted();
+          if (!auth) return json(res, 401, { error: LOGIN_REQUIRED });
+          return json(res, 200, await codexSearch(model, options, auth, bounded));
         } catch (error) {
           if (error instanceof SearchError)
             return json(res, error.status, { error: error.message });
@@ -538,7 +385,7 @@ export function broker(
           throw error;
         }
       }
-      if (req.url === "/v1/image" && image) {
+      if (req.url === "/v1/image") {
         if (Number(req.headers["content-length"]) > IMAGE_BODY_LIMIT) {
           return json(res, 413, { error: "Image request exceeded the input limit." });
         }
@@ -549,21 +396,19 @@ export function broker(
         return json(res, status, payload);
       }
       if (["/v1/usage", "/v1/reset-options", "/v1/reset"].includes(req.url ?? "")) {
-        const data = record(await requestBody(req));
-        const account = data?.account;
-        if (!isAccount(account)) return json(res, 400, { error: "Select Personal or Work." });
+        const data = record(await requestBody(req, 4_096));
+        if (!data || Object.keys(data).some((key) => req.url !== "/v1/reset" || key !== "key"))
+          return json(res, 400, { error: "Invalid Codex usage request." });
         const bounded = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
-        if (!(await authReady(account, bounded)))
-          return json(res, 401, { error: "Host login unavailable." });
+        if (!(await authReady(bounded))) return json(res, 401, { error: LOGIN_REQUIRED });
         if (req.url === "/v1/usage") {
-          const result = await readUsage(runtimes[account], bounded);
-          const payload = record(result?.payload);
+          const payload = record(await usage(runtime, bounded));
           if (!payload) return json(res, 502, { error: "Codex usage is unavailable." });
           return json(res, 200, usageView(payload));
         }
         for (const [key, ticket] of tickets) if (ticket.until <= Date.now()) tickets.delete(key);
-        const auth = await accountAuth(runtimes[account], bounded);
-        if (!auth) return json(res, 401, { error: "Host login unavailable." });
+        const auth = await accountAuth(runtime, bounded);
+        if (!auth) return json(res, 401, { error: LOGIN_REQUIRED });
         if (req.url === "/v1/reset-options") {
           const response = await fetch(RESET, {
             headers: auth.headers,
@@ -602,7 +447,6 @@ export function broker(
               typeof credit.expires_at === "string" ? Date.parse(credit.expires_at) : NaN;
             const creditId = typeof credit.id === "string" ? credit.id : undefined;
             tickets.set(key, {
-              account,
               identity: auth.identity,
               creditId,
               until: Math.min(
@@ -624,12 +468,11 @@ export function broker(
           }
           return json(res, 200, { count, options });
         }
-        const key = data?.key;
+        const key = data.key;
         const ticket = typeof key === "string" ? tickets.get(key) : undefined;
         if (
           typeof key !== "string" ||
           !ticket ||
-          ticket.account !== account ||
           ticket.identity !== auth.identity ||
           ticket.until <= Date.now()
         ) {
@@ -667,16 +510,12 @@ export function broker(
       if (req.url !== "/v1/chat" && !checkFast)
         return json(res, 404, { error: "Unknown operation." });
       const data = record(await requestBody(req, checkFast ? 4_096 : MAX_BODY));
-      const model =
-        typeof data?.model === "string" &&
-        (runtime.getModel(UPSTREAM, data.model) ??
-          runtimes.personal.getModel(UPSTREAM, data.model));
+      const model = typeof data?.model === "string" && runtime.getModel(UPSTREAM, data.model);
       if (
         !data ||
         !model ||
-        !isRoute(data.route) ||
         (checkFast
-          ? Object.keys(data).some((key) => key !== "model" && key !== "route")
+          ? Object.keys(data).some((key) => key !== "model")
           : !Array.isArray(data.messages) ||
             list(data.messages).some((message) => !roles.has(record(message)?.role)) ||
             (data.reasoning !== undefined && !isReasoning(data.reasoning)) ||
@@ -692,43 +531,16 @@ export function broker(
       if ((checkFast || wantsFast) && model.api !== "openai-codex-responses") {
         return json(res, 400, { error: "This model does not support Codex Fast requests." });
       }
-      let account = data.route;
-      if (account === "auto") {
-        const reserve = await readReserve();
-        const personal =
-          Date.now() >= personalBlockedUntil && (await authReady("personal", signal))
-            ? await quota("personal", model, signal)
-            : undefined;
-        if (
-          personal?.remaining !== undefined &&
-          personal.remaining > reserve &&
-          !personal.blocked &&
-          !personal.denied &&
-          !personal.limited
-        ) {
-          account = "personal";
-        } else if (await workAvailable(model, signal)) {
-          account = "work";
-        } else {
-          return json(res, 429, {
-            error: "Codex Auto: Work unavailable; the Personal reserve is protected.",
-          });
-        }
-      } else if (!(await authReady(account, signal))) {
-        return json(res, 401, { error: `Run pi-codex-auth login ${account} on the host.` });
-      }
+      if (!(await authReady(signal))) return json(res, 401, { error: LOGIN_REQUIRED });
       signal.throwIfAborted();
-      const fast =
-        checkFast || wantsFast ? await readFast(runtimes[account], model, signal) : undefined;
+      const fast = checkFast || wantsFast ? await readFast(model, signal) : undefined;
       signal.throwIfAborted();
-      if (checkFast) return json(res, 200, { account, capability: fast?.capability ?? "unknown" });
+      if (checkFast) return json(res, 200, { capability: fast?.capability ?? "unknown" });
       if (fast && fast.capability !== "supported") {
-        return json(res, 409, { error: fastUnavailable(account, fast.capability, model) });
+        return json(res, 409, { error: fastUnavailable(fast.capability, model) });
       }
       // Only model IDs, transcript data and explicitly supported scalar options
       // come from Pi. Never accept client networking code, API keys, URLs, or headers.
-      // Preserve replay for the selected route; let Pi convert messages
-      // from a different provider when the user switches routes.
       // The broker checks roles above; the SDK owns the transcript payload format.
       const messages = (data.messages as Message[]).map((message) =>
         message.role === "assistant" && message.provider === "codex-host"
@@ -738,8 +550,6 @@ export function broker(
       const reasoning =
         isReasoning(data.reasoning) && data.reasoning !== "off" ? data.reasoning : undefined;
       const streamFor = async (
-        account: Account,
-        fast: FastSupport | undefined,
         onStatus: (status: number) => Promise<void>,
         onFailure: (detail: string | undefined) => void,
         secrets: string[],
@@ -760,7 +570,7 @@ export function broker(
           maxRetryDelayMs: boundedInt(data.maxRetryDelayMs, 900_000),
           sessionId:
             typeof data.sessionId === "string" && /^[\w-]{1,128}$/.test(data.sessionId)
-              ? `${account}:${data.sessionId}`
+              ? data.sessionId
               : undefined,
           maxTokens:
             typeof data.maxTokens === "number" &&
@@ -788,17 +598,17 @@ export function broker(
           },
         } satisfies ModelsApiStreamOptions<"openai-codex-responses">;
         const auth = options.transport !== "sse" && model.api === "openai-codex-responses"
-          ? await accountAuth(runtimes[account], signal).catch(() => undefined) : undefined;
+          ? await accountAuth(runtime, signal).catch(() => undefined) : undefined;
         const allowSocket = auth && (!fast || fastFingerprint(auth.headers.Authorization) === fast.fingerprint);
-        const token = auth?.headers.Authorization.slice("Bearer ".length);
+        const token = auth?.token;
         const socket = allowSocket && token ? (await import("./codex_chat_ws.mts")).socketClient(
           model, messages, token, data.disableContinuation === true || options.cacheRetention === "none" ? undefined : options.sessionId,
         ) : undefined;
-        if (socket && auth && token) secrets.push(token, auth.headers["ChatGPT-Account-Id"]);
+        if (socket && auth) secrets.push(auth.token, auth.accountId);
         else options.transport = "sse"; // All runtime-managed requests must use the guarded fetch.
         const dispatch = socket ?? {
-          stream: (o: ModelsApiStreamOptions<"openai-codex-responses">) => runtimes[account].stream(model, { messages }, o),
-          streamSimple: (o: SimpleStreamOptions) => runtimes[account].streamSimple(model, { messages }, o),
+          stream: (o: ModelsApiStreamOptions<"openai-codex-responses">) => runtime.stream(model, { messages }, o),
+          streamSimple: (o: SimpleStreamOptions) => runtime.streamSimple(model, { messages }, o),
         };
         // Pi's simple adapter drops serviceTier. Use the full Codex SDK
         // stream for priority so its request builder AND cost logic see the tier.
@@ -826,84 +636,51 @@ export function broker(
       };
       res.writeHead(200, { "Content-Type": "application/x-ndjson" });
       res.flushHeaders();
-      let workFast: FastSupport | undefined;
-      const send = async (selected: Account, capability: FastSupport | undefined) => {
-        let started = false;
-        let upstreamStatus: number | undefined;
-        let providerDetail: string | undefined;
-        const secrets: string[] = [];
-        for await (const event of await streamFor(selected, capability, async (status) => {
-          upstreamStatus = status;
-          if (!signal.aborted && !res.destroyed &&
-              !res.write(JSON.stringify({ type: "codex-status", status }) + "\n")) {
-            await once(res, "drain", { signal });
-          }
-        }, (detail) => { providerDetail = detail; }, secrets)) {
-          if (signal.aborted || res.destroyed) break;
-          let fastError;
-          if (
-            data.route === "auto" &&
-            selected === "personal" &&
-            !started &&
-            event.type === "error" &&
-            (upstreamStatus === 429 || USAGE_LIMIT.test(event.error.errorMessage ?? ""))
-          ) {
-            personalBlockedUntil = Date.now() + 60_000;
-            if (await workAvailable(model, signal)) {
-              const verified = wantsFast ? await readFast(runtimes.work, model, signal) : undefined;
-              if (signal.aborted || res.destroyed) break;
-              if (!verified || verified.capability === "supported") {
-                workFast = verified;
-                return true;
-              }
-              fastError = fastUnavailable("work", verified.capability, model);
-            }
-          }
-          if (!started && !res.write(JSON.stringify({ type: "codex-account", account: selected }) + "\n")) {
-            await once(res, "drain", { signal });
-          }
-          const field =
-            event.type === "done" ? "message" : event.type === "error" ? "error" : "partial";
-          const original =
-            event.type === "done"
-              ? event.message
-              : event.type === "error"
-                ? event.error
-                : event.partial;
-          const { diagnostics, errorMessage: _errorMessage, ...message } = original;
-          // Pi also copies incomplete_details.reason into rawStopReason.
-          if (message.rawStopReason) {
-            for (const secret of secrets) message.rawStopReason = message.rawStopReason.replaceAll(secret, "[redacted]");
-            message.rawStopReason = message.rawStopReason.slice(0, 4096);
-          }
-          const errorMessage =
-            event.type === "error" ? fastError ?? streamError(event.error, selected, upstreamStatus) : undefined;
-          if (errorMessage) {
-            console.warn("Codex chat failure:", JSON.stringify({
-              account: selected,
-              model: model.id,
-              fast: !!capability,
-              upstreamStatus: upstreamStatus ?? null,
-              streamStarted: started,
-              errorMessage,
-            }));
-          }
-          // The SDK synthesizes this quota notice (including the reset time) from
-          // HTTP metadata. Preserve its known format, not arbitrary SDK exception text.
-          const usageNotice = original.errorMessage?.match(
-            /^You have hit your ChatGPT usage limit(?: \((?:free|plus|pro|team|business|enterprise|edu) plan\))?\.(?: Try again in ~\d+ min\.)?$/,
-          )?.[0];
-          const result = errorMessage
-            ? { ...message, errorMessage: fastError ?? usageNotice ?? providerDetail ?? errorMessage }
-            : message;
-          started = true;
-          if (!res.write(JSON.stringify({ ...event, [field]: result }) + "\n")) {
-            await once(res, "drain", { signal });
-          }
+      let started = false;
+      let upstreamStatus: number | undefined;
+      let providerDetail: string | undefined;
+      const secrets: string[] = [];
+      for await (const event of await streamFor(async (status) => {
+        upstreamStatus = status;
+        if (!signal.aborted && !res.destroyed &&
+            !res.write(JSON.stringify({ type: "codex-status", status }) + "\n")) {
+          await once(res, "drain", { signal });
         }
-        return false;
-      };
-      if (await send(account, fast)) await send("work", workFast);
+      }, (detail) => { providerDetail = detail; }, secrets)) {
+        if (signal.aborted || res.destroyed) break;
+        const field =
+          event.type === "done" ? "message" : event.type === "error" ? "error" : "partial";
+        const original =
+          event.type === "done" ? event.message : event.type === "error" ? event.error : event.partial;
+        const { diagnostics, errorMessage: _errorMessage, ...message } = original;
+        // Pi also copies incomplete_details.reason into rawStopReason.
+        if (message.rawStopReason) {
+          for (const secret of secrets) message.rawStopReason = message.rawStopReason.replaceAll(secret, "[redacted]");
+          message.rawStopReason = message.rawStopReason.slice(0, 4096);
+        }
+        const errorMessage = event.type === "error" ? streamError(event.error, upstreamStatus) : undefined;
+        if (errorMessage) {
+          console.warn("Codex chat failure:", JSON.stringify({
+            model: model.id,
+            fast: !!fast,
+            upstreamStatus: upstreamStatus ?? null,
+            streamStarted: started,
+            errorMessage,
+          }));
+        }
+        // The SDK synthesizes this quota notice (including the reset time) from
+        // HTTP metadata. Preserve its known format, not arbitrary SDK exception text.
+        const usageNotice = original.errorMessage?.match(
+          /^You have hit your ChatGPT usage limit(?: \((?:free|plus|pro|team|business|enterprise|edu) plan\))?\.(?: Try again in ~\d+ min\.)?$/,
+        )?.[0];
+        const result = errorMessage
+          ? { ...message, errorMessage: usageNotice ?? providerDetail ?? errorMessage }
+          : message;
+        started = true;
+        if (!res.write(JSON.stringify({ ...event, [field]: result }) + "\n")) {
+          await once(res, "drain", { signal });
+        }
+      }
       res.end();
     } catch {
       if (res.destroyed) return;
@@ -913,39 +690,20 @@ export function broker(
   });
 }
 
-if (process.argv[2] === "image-auth") {
-  process.exitCode = await imageAuth(process.argv[3], process.argv[4]);
-} else if (process.argv[2] === "serve") {
+if (process.argv[2] === "serve") {
   if (process.env.LISTEN_PID !== String(process.pid) || process.env.LISTEN_FDS !== "1") {
     throw new Error("Expected one systemd socket.");
   }
-  const state = process.argv[3];
-  const openRuntime = (account: Account) =>
-    ModelRuntime.create({
-      authPath: join(state, account, "auth.json"),
-      modelsPath: null,
-      refreshOnCreate: false,
-    });
-  const [personal, work] = await Promise.all([openRuntime("personal"), openRuntime("work")]);
-  const runtimes = { personal, work };
-  const server = broker(runtimes, {
-    state,
-    readReserve: async () => {
-      try {
-        const value = (await readFile(join(state, "reserve"), "utf8")).trim();
-        return /^(?:100|[0-9]{1,2})(?:\.\d+)?$/.test(value) && Number(value) <= 100
-          ? Number(value)
-          : 100;
-      } catch (error) {
-        if (hasCode(error, "ENOENT")) return 15;
-        return 100;
-      }
-    },
+  const runtime = await ModelRuntime.create({
+    authPath: join(process.argv[3], "auth.json"),
+    modelsPath: null,
+    refreshOnCreate: false,
   });
+  const server = broker(runtime);
   server.listen({ fd: 3 });
   process.once("SIGTERM", () => {
     server.close();
     server.closeAllConnections();
-    void Promise.all(Object.values(runtimes).map((runtime) => runtime.settleCredentialWrites()));
+    void runtime.settleCredentialWrites();
   });
 }

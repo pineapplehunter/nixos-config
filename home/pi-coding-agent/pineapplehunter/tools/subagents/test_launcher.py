@@ -26,8 +26,6 @@ class CodexHandoffTest(unittest.TestCase):
         self.workspace.mkdir()
         self.prompt = root / "prompt.md"
         self.prompt.write_text("Synthetic prompt\n")
-        self.default = self.agent / "codex-route-default"
-        self.default.write_text("work\n")
         self.preset = self.agent / "subagents.json"
         self.preset.write_text(json.dumps({
             "defaultProfile": "host",
@@ -58,7 +56,6 @@ class CodexHandoffTest(unittest.TestCase):
             "PI_CODING_AGENT_SESSION_DIR": "/parent/sessions",
             "PI_CODEX_HOST_SOCKET": str(broker),
             "PI_CODEX_HOST_AUTH_FILE": "/not-mounted/host-only.json",
-            "PI_CODEX_ROUTE": "work",
             "PI_SESSION_FILE": "/parent/transcript",
             "PI_SESSION_ID": "parent",
             "PI_PROVIDER": "something-else",
@@ -103,7 +100,7 @@ class CodexHandoffTest(unittest.TestCase):
         self.launcher.defaults(options, None, self.agent)
         return options
 
-    def test_child_uses_broker_without_parent_route_or_credentials(self):
+    def test_child_uses_broker_without_parent_credentials(self):
         for no_inherit in (False, True):
             with self.subTest(no_inherit=no_inherit):
                 options = self.options()
@@ -123,11 +120,7 @@ class CodexHandoffTest(unittest.TestCase):
                 bind = mounts.index(broker)
                 self.assertEqual(mounts[bind-1:bind+2],
                                  ["--ro-bind", broker, broker])
-                mask = mounts.index("--ro-bind-data")
-                self.assertEqual(mounts[mask+1:mask+3],
-                                 ["0", str(self.default)])
-                self.assertEqual(self.default.read_text(), "work\n")
-                for key in ("PI_CODEX_HOST_AUTH_FILE", "PI_CODEX_ROUTE",
+                for key in ("PI_CODEX_HOST_AUTH_FILE",
                             "PI_SESSION_FILE", "PI_SESSION_ID", "PI_MODEL",
                             "CODEX_HOME", "PI_CODEX_HOST_SOCKET"):
                     self.assertIn(("--unsetenv", key), zip(mounts, mounts[1:]))
@@ -155,7 +148,6 @@ class CodexHandoffTest(unittest.TestCase):
         self.assertNotIn(("--setenv", fast_env), zip(args, args[1:]))
         self.assertNotIn(str(self.launcher.CODEX_SOCKET), args)
         self.assertNotIn(str(self.codex_extension), args)
-        self.assertNotIn(str(self.default), args)
         self.assertIn("openai-codex/fixture", args)
 
     def test_inherits_writable_shared_directory_unless_opted_out(self):
@@ -221,11 +213,6 @@ class CodexHandoffTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "must be separate"):
             self.launcher.validate_codex_handoff(options, self.agent)
         options.project_path = "/project"
-        self.default.unlink()
-        self.default.symlink_to(self.preset)
-        with self.assertRaisesRegex(ValueError, "regular file"):
-            self.launcher.validate_codex_handoff(options, self.agent)
-        self.default.unlink()
         self.codex_extension.unlink()
         with self.assertRaisesRegex(ValueError, "Run pi-update"):
             self.launcher.validate_codex_handoff(options, self.agent)
