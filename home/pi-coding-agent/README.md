@@ -119,7 +119,9 @@ one project. Unwrapped Pi does not create the mount.
 
 ## Wrapper flags
 
-Run `/wrapper` in Pi to print the host path backing `/tmp`.
+Run `/wrapper` in Pi to print the host path backing `/tmp`. From a host
+terminal, put `@unwrap` first (`pi @unwrap …`) to run Pi without the sandbox.
+All remaining arguments go directly to Pi.
 
 By default, `pi` makes the nearest Git checkout writable inside the sandbox.
 It walks up from the current directory to the first `.git` directory or file,
@@ -278,12 +280,13 @@ The Linux Pi wrapper enables the socket-activated broker by default. Set
 After applying Home Manager, run in a **host terminal**:
 
 ```sh
-state="$HOME/.local/state/pi-codex-host"
-install -d -m 700 "$state"
-BUBBLEUNWRAP=1 pi --agent-dir "$state" auth login openai-codex
+pi-codex-auth
 systemctl --user start pi-codex-host.socket
 pi-update --local /path/to/pi-customizations
 ```
+
+`pi-codex-auth` runs Pi’s native Codex login outside the sandbox, using the
+broker’s private agent directory. It accepts Pi’s login flags, e.g. `--no-browser`.
 
 Start a fresh `pi` and choose **Codex (host)** in `/model`. Use Ctrl+S there
 if you want to make it the default. Chat, hosted search, and images use the

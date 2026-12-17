@@ -114,7 +114,7 @@
                 pkgs.slirp4netns
                 pkgs.util-linux
                 pkgs.xdg-dbus-proxy
-                # Also available when Pi is launched with BUBBLEUNWRAP.
+                # Also available when Pi is launched with @unwrap.
                 sandbox.remoteTicketClient
               ]
             } \

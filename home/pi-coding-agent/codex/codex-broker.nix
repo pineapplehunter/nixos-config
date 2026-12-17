@@ -12,6 +12,21 @@
       codexImages = import ./codex-images.nix { inherit pkgs; };
       codexHostPackage = import ./codex-host.nix { inherit pkgs codexImages; };
       codexHost = "${codexHostPackage}/codex_host.mts";
+      codexAuth = pkgs.writeShellApplication {
+        name = "pi-codex-auth";
+        runtimeInputs = [ pkgs.coreutils ];
+        text = ''
+          if [[ -e /.flatpak-info || -e /run/pi-subagent ]]; then
+            echo 'Run pi-codex-auth in a host terminal, not inside Pi.' >&2
+            exit 1
+          fi
+          umask 077
+          state=${lib.escapeShellArg state}
+          install -d -m 700 "$state"
+          exec ${lib.getExe' config.programs.pi-coding-agent.package "pi"} @unwrap \
+            --agent-dir "$state" auth login openai-codex "$@"
+        '';
+      };
     in
     {
       options.programs.pi-coding-agent.codexHost.enable =
@@ -21,6 +36,7 @@
         programs.pi-coding-agent.codexHost.enable = lib.mkDefault true;
 
         home = lib.mkIf enabled {
+          packages = [ codexAuth ];
           file = {
             ".pi/agent/extensions/codex-host-images.ts".text =
               ''export { default } from "${codexImages}/index.ts";'';

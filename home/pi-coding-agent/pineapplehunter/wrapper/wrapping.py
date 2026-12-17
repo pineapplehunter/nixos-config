@@ -552,13 +552,11 @@ def parse_wrapper_args(
 
 
 def main() -> int:
-    if os.environ.get("BUBBLEUNWRAP"):
-        os.execvp(
-            os.environ["EXECUTABLE"], [os.environ["EXECUTABLE"], *sys.argv[1:]]
-        )
     executable = os.environ.get("EXECUTABLE")
     if not executable:
         fail("The environment variable EXECUTABLE is not set")
+    if sys.argv[1:2] == ["@unwrap"]:
+        os.execvp(executable, [executable, *sys.argv[2:]])
     if not os.environ.get("PI_GIT_CONFIG"):
         fail("PI_GIT_CONFIG is not set")
     runtime_text = os.environ.get("XDG_RUNTIME_DIR")
