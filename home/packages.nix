@@ -26,28 +26,19 @@
         [
           age
           age-plugin-yubikey
-          difftastic
           dig
           dust
           fuc
           fzf
           git-extras
-          hl-log-viewer
           niks3-wrapped
           nix-update
           nixfmt
-          nixpkgs-fmt
           nixr
           project-init
-          pv
           sops
-          starship
           tokei
           tree
-          typst
-          wabt
-          wasm-tools
-          wasmtime
           xh
           zellij
         ]
