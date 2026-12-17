@@ -16,7 +16,7 @@ import tomllib
 import uuid
 
 THINKING_LEVELS = ("off", "minimal", "low", "medium", "high", "xhigh", "max")
-STATE_ROOT = Path("/tmp/pi-subagent-state")
+STATE_DIR = ".subagent"
 NIX_DAEMON_DIR = "/nix/var/nix/daemon-socket"
 SHARED_DIRECTORY = "/run/pi-shared"
 SUBAGENT_RUNNER = (
@@ -32,7 +32,7 @@ CHILD_INSTRUCTIONS = """You are a subagent of the parent Pi agent.
 Your working directory is a caller-prepared, possibly incomplete workspace
 mounted at the original project path. The original project is not accessible.
 The workspace can change between turns: reread relevant files before editing.
-Leave the launcher-managed resume.json out of your changes.
+Launcher state is separate from the project files you are working on.
 You inherit the parent's environment, authentication, and settings. Built-in
 tool selection is unchanged. Your supplied project is trusted by default.
 Your ~/.pi resources are writable tmpfs overlays: changes there are discarded
@@ -235,6 +235,8 @@ def sandbox_command(options, state, agent_source):
         bwrap.append(["--tmpfs", str(agent_source / "sessions")])
     bwrap.extend([
         ["--bind", options.directory, options.project_path],
+        # Keep launcher metadata and lock files out of the writable project.
+        ["--tmpfs", str(Path(options.project_path) / STATE_DIR)],
         ["--bind", str(state / "tmp"), "/tmp"],
         ["--bind", str(state / "sessions"), "/run/pi-subagent/sessions"],
         ["--ro-bind", str(state / "prompt.md"), "/run/pi-subagent/prompt.md"],
@@ -349,7 +351,7 @@ def parser():
     cli.add_argument("prompt_file", help="Initial or follow-up prompt file")
     cli.add_argument(
         "--resume", action="store_true",
-        help="Read resume.json in the workspace",
+        help="Read .subagent/resume.json in the workspace",
     )
     cli.add_argument(
         "--profile", help="Named preset configured with /subagents"
@@ -434,12 +436,16 @@ def main():
         raise ValueError("Project path overlaps a sandbox runtime mount")
     if not options.name.strip():
         raise ValueError("Name must not be empty")
-    if (
-        workspace.is_relative_to(STATE_ROOT)
-        or STATE_ROOT.is_relative_to(workspace)
-    ):
-        raise ValueError("Workspace and session state must be separate")
-    resume_path = workspace / "resume.json"
+    state = workspace / STATE_DIR
+    if options.run or options.resume:
+        if not stat.S_ISDIR(state.lstat().st_mode):
+            raise ValueError(f"{state} must be a directory, not a symlink")
+    elif os.path.lexists(state):
+        raise ValueError(
+            f"{state} already exists; use --resume or another workspace"
+        )
+    resume_path = state / "resume.json"
+    response_path = state / "response.md"
     saved = None
     if options.run:
         options.session_id = options.run[0]
@@ -447,17 +453,11 @@ def main():
         saved = apply_resume_file(options, resume_path)
         options.session_id = saved["session_id"]
     else:
-        if os.path.lexists(resume_path):
-            raise ValueError(
-                f"{resume_path} already exists; use --resume or another "
-                "workspace"
-            )
         options.session_id = str(uuid.uuid4())
     if not re.fullmatch(
         r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?", options.session_id
     ):
         raise ValueError("Invalid Pi session ID")
-    state = STATE_ROOT / options.session_id
     agent_dir = os.environ.get("PI_CODING_AGENT_DIR")
     if not agent_dir:
         raise ValueError(
@@ -478,18 +478,20 @@ def main():
         (state / "sessions").glob(f"*_{options.session_id}.jsonl")
     ):
         raise ValueError("Saved Pi session not found in this state directory")
-    state.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not options.resume:
+        state.mkdir(mode=0o700)
     with (
         lock(state, "control.lock"),
         tempfile.NamedTemporaryFile(
-            mode="w", dir=workspace, prefix=".resume-", delete_on_close=False,
+            mode="w", dir=state, prefix=".resume-", delete_on_close=False,
         ) as temporary,
     ):
         ensure_idle(state, options.session_id)
         for entry in ("sessions", "tmp"):
             (state / entry).mkdir(exist_ok=True, mode=0o700)
         (state / "prompt.md").write_text(prompt)
-        (state / "response.md").write_text("")
+        response_path.unlink(missing_ok=True)
+        response_path.touch(exist_ok=False)
         group = subprocess.run(
             ["pueue", "group", "add", "--parallel", "4", "subagent"],
             capture_output=True,
@@ -512,6 +514,7 @@ def main():
             command.append(f"--context={options.context}")
         if options.no_inherit_resources:
             command.append("--no-inherit-resources")
+        label = json.dumps([options.name, str(response_path)])
         result = subprocess.run(
             [
                 "pueue",
@@ -520,7 +523,7 @@ def main():
                 "--group",
                 "subagent",
                 "--label",
-                f"subagent:{options.session_id}:{options.name}",
+                f"subagent:{options.session_id}:{label}",
                 "--working-directory",
                 options.project_path,
                 "--print-task-id",
@@ -532,24 +535,21 @@ def main():
             capture_output=True,
             text=True,
         )
-        output = json.dumps({
-            "name": options.name,
-            "workspace": options.directory,
+        task_id = int(result.stdout.strip())
+        json.dump({
             "project_path": options.project_path,
             "session_id": options.session_id,
-            "task_id": int(result.stdout.strip()),
+            "task_id": task_id,
             "model": options.model,
             "thinking_level": options.thinking,
             "context": options.context,
             "no_inherit_resources": bool(options.no_inherit_resources),
-            "state_directory": str(state),
-            "response_path": str(state / "response.md"),
-            "resume_path": str(resume_path),
-        }, indent=2)
-        temporary.write(output + "\n")
+        }, temporary, indent=2)
+        temporary.write("\n")
         temporary.close()
         Path(temporary.name).replace(resume_path)
-        print(output)
+        name = json.dumps(options.name, ensure_ascii=False)
+        print(f"Subagent {name} queued at task {task_id}")
     return 0
 
 

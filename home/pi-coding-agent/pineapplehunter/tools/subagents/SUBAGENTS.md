@@ -98,8 +98,9 @@ See the skill's SIMA section for concrete launch examples.
 
 ## Native sessions and resume JSON
 
-A new launch generates a native Pi session ID. Each submission writes
-`WORKSPACE/resume.json` and prints the same JSON to stdout:
+A new launch generates a native Pi session ID. Each submission saves its
+resume metadata in `WORKSPACE/.subagent/resume.json` and prints the queued task
+number (for example, `Subagent "review" queued at task 7`):
 
 ```bash
 pi-subagent review "$job/work" "$job/task.md"
@@ -107,40 +108,38 @@ pi-subagent review "$job/work" "$job/task.md"
 pi-subagent review "$job/work" "$job/follow-up.md" --resume
 ```
 
-`--resume` reads `WORKSPACE/resume.json`. The follow-up file can be elsewhere.
+`--resume` reads `WORKSPACE/.subagent/resume.json`. The follow-up file can be elsewhere.
 
-The file records the label, workspace, original cwd, model selection, context,
-resource mode, session and task IDs, and output paths. It does not contain the
-transcript or credentials. Supply the label and workspace on every invocation.
-If replacing the workspace, copy its `resume.json` into the new workspace.
-Use an explicit `--context` to change the assignment. A fresh launch requires a
-workspace without `resume.json`; existing files are not overwritten by a new
-launch. Only use a resume file you trust.
+The file records the original cwd, model selection, context, resource mode,
+and session and task IDs. The transcript stays in `sessions/`. Supply the
+label and workspace on every invocation.
+If replacing a finished workspace, move its `.subagent/` directory into the
+new workspace. Use an explicit `--context` to change the assignment. A fresh
+launch requires a workspace without `.subagent/`. Only resume trusted state.
 
-Session state lives at `/tmp/pi-subagent-state/<session_id>`:
+Session state lives in `WORKSPACE/.subagent/`:
 
 ```text
 control.lock
 execution.lock
+resume.json
 sessions/        # Native Pi JSONL conversation files
-prompt.md        # Snapshot of the task file only
+prompt.md        # Snapshot; the supplied task file stays where it is
 response.md
 tmp/
 ```
 
 The launcher supplies `--session-dir` and `--session-id` to Pi. A resume must find
-an existing native session under the fixed state root. Changing the backing
-workspace or label does not change the session. Always invoke from the same
-original project directory; resume JSON enforces that cwd. The mount path is
-the calling cwd and the state root is fixed at `/tmp/pi-subagent-state`.
-The resume JSON alone is not a backup: the native session and workspace must
-still exist.
+an existing native session in `.subagent/sessions/`. Moving `.subagent/` to a
+replacement workspace or changing the label does not change the session.
+Always invoke from the same original project directory; resume JSON enforces
+that cwd. The resume JSON alone is not a backup.
 
 Control operations use flock. A separate lock is held while Bubblewrap runs.
 Queued/running/paused Pueue tasks are matched by a session-specific label prefix,
 preventing concurrent reuse without persisted task metadata. There is no status
 or cleanup command. Inspect tasks with Pueue and remove finished state using
-`rm -rf -- <state_directory>`.
+`rm -rf -- WORKSPACE/.subagent`. Pueue task records are separate.
 
 ## Sandbox
 
@@ -201,16 +200,19 @@ that the extension is loaded and continuously drains JSONL stdout. Pueue capture
 the runner's stdout and stderr in the task log. Use `/pueue-logs` for readable
 activity or `pueue log --full TASK_ID` for raw output. Each run has its own
 log until the task is cleaned. The native session can be resumed;
-`response.md` is the latest report.
+`WORKSPACE/.subagent/response.md` is the latest report. Archive it before
+resuming: the launcher clears it for the next run.
 
 Those instructions describe overlays, native sessions, private Pueue, changed
 workspace scope, relative changed-file paths, test results, missing-input
-requests, and the report at `/run/pi-subagent/response.md`. Nested agents are
-prohibited by guidance, not by an execution security boundary.
+requests, and the worker’s report at `/run/pi-subagent/response.md`. The
+launcher masks `.subagent/` in the worker’s project mount and exposes only
+the needed state at separate paths. Nested agents are prohibited by guidance,
+not by an execution security boundary.
 
-The submitter receives JSON with native session ID, Pueue task ID, and result
-paths. On successful completion, task stdout includes a complete resume command.
-Native saved history is reused on resume; the parent's transcript is not copied.
+On success, the completion message points to the report if one was written.
+On failure, check the task log. A successful task's log includes a full resume
+command. Resuming reuses native history; the parent's transcript is not copied.
 Pueue calls the launcher with `--run`, an internal worker argument documented in
 a separate help section. It executes the child instead of submitting another
 task. Pueue retains the original project's working directory, so no project-path
