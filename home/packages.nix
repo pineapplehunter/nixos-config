@@ -32,7 +32,6 @@
           fzf
           git-extras
           niks3-wrapped
-          nix-update
           nixfmt
           nixr
           project-init
