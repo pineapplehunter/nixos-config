@@ -1,8 +1,8 @@
 # Pi host integration
 
-Home Manager installs the Bubblewrap-wrapped `pi`, `pi-update`,
-Pueue/Node sandbox tools, subagent launcher/runner, clipboard,
-portal clients, and host MCP registrations.
+Home Manager installs the Bubblewrap-wrapped `pi`, `pi-update`, and host
+integrations. `pi-choose-file` and `pi-subagent` are on the sandbox PATH,
+not the host PATH.
 
 Start at `default.nix` for the Home Manager module. Source layout:
 

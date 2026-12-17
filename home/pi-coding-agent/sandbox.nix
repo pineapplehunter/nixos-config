@@ -152,9 +152,6 @@
           packages = [
             piCodingAgentWrapped
             piUpdate
-            subagent
-            skillPython
-            portalClients
           ];
 
           file.".local/share/applications/io.github.pineapplehunter.Pi.desktop".text = ''
