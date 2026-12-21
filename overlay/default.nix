@@ -18,7 +18,6 @@ in
     ./niks3.nix
     ./nixgl.nix
     ./eza.nix
-    ./rpi5.nix
     ./snapper-gui.nix
     ./super-productivity.nix
     ./tuned.nix

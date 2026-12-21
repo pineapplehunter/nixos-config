@@ -34,10 +34,6 @@ in
           ./disko.nix
         ];
 
-      nixpkgs.overlays = [
-        flake-config.flake.overlays.rpi5
-      ];
-
       networking = {
         hostName = "rpi5";
         useNetworkd = true;
