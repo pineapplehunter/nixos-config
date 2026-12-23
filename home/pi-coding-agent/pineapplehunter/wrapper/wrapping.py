@@ -537,13 +537,6 @@ def parse_wrapper_args(
                 ["--ro-bind", "/sys", "/sys"],
             ])
             index += 1
-        elif argument in {"@allow", "@allow-rw"}:
-            if index + 1 >= len(arguments):
-                fail(f"{argument} requires a path")
-            path = Path(arguments[index + 1]).resolve(strict=True)
-            option = "--ro-bind" if argument == "@allow" else "--bind"
-            add_bind(bwrap, option, path, path)
-            index += 2
         else:
             fail(f"error while processing wrapping argument {argument}")
     if use_cwd and project_file is not None:

@@ -1,6 +1,8 @@
 """Run with PI_WRAPPER_TEST_PRIVATE_BUS=1 under dbus-run-session."""
 
 import asyncio
+from contextlib import redirect_stderr
+import io
 import os
 from pathlib import Path
 import sys
@@ -18,6 +20,14 @@ import clipboard_daemon as daemon  # noqa: E402
 import portal_client as portal  # noqa: E402
 import reset_document_grants as grants  # noqa: E402
 import wrapping  # noqa: E402
+
+
+class WrapperArgsTest(unittest.TestCase):
+    def test_rejects_legacy_path_grants(self):
+        for flag in ("@allow", "@allow-rw"):
+            with self.subTest(flag=flag), redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    wrapping.parse_wrapper_args([flag, str(WRAPPER)], [])
 
 
 class SharedDirectoryTest(unittest.TestCase):

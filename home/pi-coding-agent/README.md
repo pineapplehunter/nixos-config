@@ -136,7 +136,6 @@ not it is in Git. Wrapper flags precede Pi arguments, for example:
 pi @cwd --print "Summarize this directory"
 ```
 
-Combine with `@debug-shell`, `@allow PATH` (read-only), or `@allow-rw PATH`.
 `@@` ends wrapper flag parsing. `@dev` exposes the entire host `/dev` and mounts
 `/sys` read-only for hardware discovery. Host device permissions still apply;
 only enable it for trusted hardware/firmware work. Without it, the minimal
@@ -175,6 +174,11 @@ the file selects a new history. Use `--continue` or `--resume` after the TOML
 argument to open a saved session for that project.
 
 ## Document portal grants
+
+Use `/open-file` in Pi to grant on-demand access to a host file or directory.
+Choose read-only or read/write access before selecting the path in the desktop
+file chooser. The Documents portal makes the selected path available without
+restarting Pi.
 
 On Linux, `pi-reset-document-grants.service` runs when the user systemd
 manager starts after boot. It revokes all document portal permissions for
@@ -306,9 +310,9 @@ written to the journal. A generic error means the broker had no display detail;
 it does not by itself indicate a policy refusal.
 
 Credentials live in `~/.local/state/pi-codex-host/auth.json`, outside
-the normal sandbox mounts. Do not expose that directory via a project mount,
-portal, or wrapper allow flag. Only the broker's runtime socket directory
-is mounted, read-only; the broker cannot execute tools or read the workspace.
+the normal sandbox mounts. Do not expose that directory via a project mount
+or the file portal. Only the broker's runtime socket directory is mounted,
+read-only; the broker cannot execute tools or read the workspace.
 Broker-enabled plain `pi` can run `codex-host/<model>` subagent presets,
 including with `--no-inherit-resources`. Select one explicitly in `/subagents`.
 See the [subagent guide](pineapplehunter/tools/subagents/SUBAGENTS.md).
