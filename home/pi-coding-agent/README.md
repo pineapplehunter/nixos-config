@@ -136,6 +136,10 @@ not it is in Git. Wrapper flags precede Pi arguments, for example:
 pi @cwd --print "Summarize this directory"
 ```
 
+Run `pi @debug-shell` to open Bash inside the sandbox without loading shell
+startup files. It accepts Bash arguments, for example
+`pi @cwd @debug-shell -c 'pwd'`.
+
 `@@` ends wrapper flag parsing. `@dev` exposes the entire host `/dev` and mounts
 `/sys` read-only for hardware discovery. Host device permissions still apply;
 only enable it for trusted hardware/firmware work. Without it, the minimal
@@ -243,7 +247,7 @@ its host-local URL. Its forward closes when the inbox closes, without
 waiting for Pi to exit. Browser automation running inside Pi already shares
 its network namespace and does not need a forward.
 
-After switching, run `SHELL="$(command -v bash)" pi @debug-shell` in a project.
+After switching, run `pi @debug-shell` in a project.
 Check that `curl -4fsS https://example.com` works and that a known host service
 bound only to loopback is unreachable via the slirp gateway (`10.0.2.2`).
 

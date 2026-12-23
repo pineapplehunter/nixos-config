@@ -29,6 +29,13 @@ class WrapperArgsTest(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     wrapping.parse_wrapper_args([flag, str(WRAPPER)], [])
 
+    def test_passes_shell_arguments_unchanged(self):
+        arguments = ["-c", 'printf "%s" "$1"', "bash", "@value"]
+        parsed = wrapping.parse_wrapper_args(
+            ["@cwd", "@debug-shell", *arguments], []
+        )
+        self.assertEqual(parsed, (True, True, None, arguments))
+
 
 class SharedDirectoryTest(unittest.TestCase):
     def test_seeds_index_only_when_creating_directory(self):

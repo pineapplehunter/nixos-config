@@ -843,13 +843,14 @@ def main() -> int:
             ["--info-fd", str(info_write)],
             ["--block-fd", str(block_read)],
         ])
-        command = os.environ.get("SHELL", "/bin/sh") if debug else executable
+        # Resolve Bash on the sandbox PATH, not at the host's $SHELL.
+        command = ["bash", "--noprofile", "--norc"] if debug else [executable]
         control, setup = socket.socketpair()
         with control, setup:
             child = subprocess.Popen(
                 ["unshare", "--map-root-user", "--net", "--keep-caps",
                  "--", sys.executable, "-c", NETWORK_INIT, str(setup.fileno()),
-                 "bwrap", *flatten_args(bwrap), "--", command, *arguments],
+                 "bwrap", *flatten_args(bwrap), "--", *command, *arguments],
                 pass_fds=(
                     setup.fileno(), info_write, block_read,
                     *(stream.fileno() for stream in sandbox_files),
