@@ -49,6 +49,7 @@
           pciutils
           reptyr
           ripgrep
+          scrcpy
           snapper-gui
           tack
           tree
