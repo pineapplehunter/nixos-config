@@ -268,3 +268,14 @@
 @@ -40 +39 @@
 -- The default routing model is `gpt-6-astra` while Pi's `openai-codex` catalog lists it; otherwise the extension picks a listed `openai-codex` model. Explicit tool parameters and configuration values override this default.
 +- The default routing model is `gpt-6-astra` while Pi's `codex-host` catalog lists it; otherwise the extension picks a listed `codex-host` model. Explicit tool parameters and configuration values override this default.
+--- a/src/codex-response.ts
++++ b/src/codex-response.ts
+@@ -68 +68,3 @@ export class CodexRequestError extends Error {
+-	constructor(message: string, readonly diagnostics: FailureDiagnostics) {
++	readonly diagnostics: FailureDiagnostics;
++
++	constructor(message: string, diagnostics: FailureDiagnostics) {
+@@ -75 +77,2 @@ export class CodexRequestError extends Error {
+-		super(`${message}${ids ? ` ${ids}` : ""}`);
++		super(`${message}${ids ? ` ${ids}` : ""}`);
++		this.diagnostics = diagnostics;

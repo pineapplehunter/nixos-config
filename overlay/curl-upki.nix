@@ -1,7 +1,7 @@
 {
   flake.overlays.curl-upki = final: prev: {
     # Keep this opt-in: replacing curl would rebuild its many reverse dependencies.
-    # Use the OpenSSL integration from the upstream discussion, rebased for curl 8.23.0.
+    # Use the OpenSSL integration from the upstream discussion, rebased for curl 8.24.0.
     # https://github.com/curl/curl/discussions/21594
     # https://github.com/ctz/curl/commit/b145b271242e79aa7ae186f4a8a1c6b1c2bd495b
     # https://github.com/ctz/curl/tree/jbp-upki

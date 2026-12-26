@@ -13,6 +13,8 @@
     # avoids development-output propagation while preserving the runtime wrapper.
     # Track the file comparison fix: https://github.com/ricardomv/snapper-gui/pull/59
     snapper-gui = prev.snapper-gui.overrideAttrs (old: {
+      # pythonMetadataCheckPhase looks up the Python distribution by pname.
+      pname = "snappergui";
       postPatch = (old.postPatch or "") + ''
         substituteInPlace snappergui/{application,changesWindow,createConfig,createSnapshot,deleteDialog,mainWindow,propertiesDialog,snapshotsView}.py \
           --replace-fail 'import pkg_resources' 'import importlib.resources as resources' \

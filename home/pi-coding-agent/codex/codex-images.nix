@@ -18,12 +18,13 @@ pkgs.runCommand "pi-codex-images-0.3.2" { nativeBuildInputs = [ pkgs.nodejs ]; }
   cp ${./codex_image_client.ts} src/host-image.ts
   rm src/image-oauth.ts
   # The host imports only these modules, not the Pi extension or its tools.
+  # The patch makes the response error's parameter property erasable.
   node --input-type=module <<'JS'
   import { readFileSync, writeFileSync } from 'node:fs';
   import { stripTypeScriptTypes } from 'node:module';
   for (const name of ['images-request', 'codex-response']) {
     const path = 'src/' + name;
-    writeFileSync(path + '.js', stripTypeScriptTypes(readFileSync(path + '.ts', 'utf8'), { mode: 'transform' }));
+    writeFileSync(path + '.js', stripTypeScriptTypes(readFileSync(path + '.ts', 'utf8')));
   }
   JS
 ''
