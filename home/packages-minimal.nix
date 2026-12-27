@@ -2,7 +2,7 @@
   flake.homeModules.packages-minimal =
     { pkgs, lib, ... }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin system;
+      inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
     in
     {
       config.home.packages =
@@ -13,7 +13,6 @@
           ffmpegthumbnailer
           file
           helix
-          herdr
           htop
           jq
           nix-output-monitor
@@ -24,8 +23,10 @@
           ripgrep
         ]
         ++ lib.optionals isDarwin [ pkgs.iterm2 ]
-        # ncdu broken on x86_64-darwin
-        # https://github.com/ziglang/zig/issues/24974
-        ++ lib.optionals (system != "x86_64-darwin") [ ncdu ];
+        # Temporarily avoid building Zig on memory-limited Darwin CI runners.
+        ++ lib.optionals isLinux [
+          herdr
+          ncdu
+        ];
     };
 }
