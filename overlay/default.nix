@@ -19,6 +19,7 @@ in
     ./nixgl.nix
     ./eza.nix
     ./python314-doc.nix
+    ./rich.nix
     ./snapper-gui.nix
     ./super-productivity.nix
     ./tuned.nix
@@ -50,6 +51,7 @@ in
       overlays.nixgl
       overlays.eza
       overlays.python314-doc
+      overlays.rich
       overlays.snapper-gui
       overlays.super-productivity
       overlays.tuned
