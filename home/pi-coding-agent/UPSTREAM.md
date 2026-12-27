@@ -109,3 +109,7 @@ candidate npm tarball with the command shapes accepted by
 Check repo metadata, file reads, issue/PR JSON fields, and review comment
 pagination. Only add the exact read invocations the tools need; keep unrelated
 commands denied and public clones sandbox-local.
+
+On `gh` upgrades, check the exact [Actions command forms](README.md#github-actions)
+with the fake `gh` in [test_github_fetch.py](tests/test_github_fetch.py), not a
+live workflow.

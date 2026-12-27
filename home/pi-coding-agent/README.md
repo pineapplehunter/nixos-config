@@ -350,24 +350,41 @@ reference bytes.
 
 ## Authenticated GitHub fetching
 
-The Linux Pi wrapper enables the GitHub broker by default. Set
-`programs.pi-coding-agent.githubFetch.enable = false;` to opt out. For
-authenticated reads, sign in with `gh auth login --hostname github.com` on
-the host.
+Sign in **on the host** with `gh auth login --hostname github.com`. The Linux
+wrapper enables the broker by default; set
+`programs.pi-coding-agent.githubFetch.enable = false;` to opt out. Restart Pi
+after switching Home Manager. The sandbox gets no credentials. Do not mount
+the host's GitHub CLI config directory into it.
 
-After switching Home Manager, restart Pi. The service uses the host's normal
-`gh` authentication; the sandbox receives no credentials. The sandbox's
-`gh` shim supports the GitHub reads used by `pi-web-access`'s `fetch_content`:
-repo metadata, trees,
-README and file content, issue/PR details, and PR review comments. The
-filtered D-Bus proxy exposes one method. The host service checks the complete
-argument list and invokes a fixed `gh` executable without a shell. It does not
-offer general `gh api`, search, auth, or write commands.
+The shim supports `pi-web-access` reads (repo metadata, trees, README and file
+content, issue/PR details and PR review comments). Public shallow clones use
+sandbox-local Git; private repos are read via the API, not cloned. The host
+checks complete argument lists on the single filtered D-Bus method and runs a
+fixed `gh` without a shell. No general API, search or auth commands are exposed.
 
-Public shallow clones still use sandbox-local Git. Private repos are fetched
-via the read API, not cloned with the host login. Any repo the host login can
-read through these operations is readable by the agent. Do not mount the
-host's GitHub CLI config directory into the sandbox.
+### GitHub Actions
+
+Use these exact forms, with `OWNER/REPO` even inside a checkout:
+
+```sh
+gh run list --repo OWNER/REPO
+gh run view 123 --repo OWNER/REPO
+gh run view 123 --repo OWNER/REPO --log
+gh run view 123 --repo OWNER/REPO --log-failed
+gh workflow list --repo OWNER/REPO
+gh workflow run ci.yml --repo OWNER/REPO
+```
+
+**`gh workflow run` starts a real workflow** using the host login through the
+existing broker, with no additional opt-in. It uses the default branch and
+accepts no caller-supplied inputs. Use a workflow filename or a numeric ID
+from `gh workflow list`. After a failed or timed-out dispatch, check
+`gh run list --repo OWNER/REPO` before retrying; GitHub may have accepted it.
+
+The host command times out after 15 seconds. The broker caps each stream at
+8 MiB: it rejects oversized stdout and truncates oversized stderr. Debugging is
+disabled. The cap does not limit temporary disk usage or `gh`’s log downloads
+and cache.
 
 ## Git identity, signing, and attribution
 
@@ -511,6 +528,8 @@ an invalid message. For example, in a
 Python environment with `dbus-next` installed:
 
 ```sh
+PI_WRAPPER_TEST_PRIVATE_BUS=1 dbus-run-session -- \
+  python3 -m unittest discover -s home/pi-coding-agent/tests -p 'test_github_fetch.py'
 PI_WRAPPER_TEST_PRIVATE_BUS=1 dbus-run-session -- \
   python3 -m unittest discover -s home/pi-coding-agent/tests -p 'test_git_signing.py'
 PI_WRAPPER_TEST_PRIVATE_BUS=1 dbus-run-session -- \

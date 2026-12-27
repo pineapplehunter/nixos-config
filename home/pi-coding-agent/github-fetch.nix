@@ -37,7 +37,7 @@
         };
 
         systemd.user.services.pi-github-fetch = lib.mkIf enabled {
-          Unit.Description = "Broker allowlisted GitHub reads for sandboxed Pi";
+          Unit.Description = "Broker allowlisted GitHub commands for sandboxed Pi";
           Service = {
             Type = "dbus";
             BusName = busName;

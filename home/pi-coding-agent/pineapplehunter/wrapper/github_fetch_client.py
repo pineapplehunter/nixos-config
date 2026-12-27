@@ -1,4 +1,4 @@
-"""Sandbox gh shim for pi-web-access."""
+"""Sandbox gh shim for pi-web-access and GitHub Actions."""
 
 import asyncio
 import os
@@ -13,7 +13,7 @@ OBJECT_PATH = "/io/github/pineapplehunter/GitHubFetch1"
 GIT_PROGRAM = "@GIT@"
 
 
-async def run_remote(args):
+async def run_remote(args: list[str]) -> tuple[int, bytes, bytes]:
     connection = await MessageBus().connect()
     try:
         reply = await connection.call(
@@ -28,13 +28,14 @@ async def run_remote(args):
         )
         if reply.message_type == MessageType.ERROR:
             raise DBusError._from_message(reply)
-        return reply.body
+        status, stdout, stderr = reply.body
+        return status, stdout, stderr
     finally:
         connection.disconnect()
         await connection.wait_for_disconnect()
 
 
-def main(args):
+def main(args: list[str]) -> int:
     if args == ["--version"]:
         print("gh version (Pi GitHub fetch shim)")
         return 0
@@ -70,8 +71,8 @@ def main(args):
         sys.stdout.buffer.write(stdout)
         sys.stderr.buffer.write(stderr)
         return code
-    except (DBusError, OSError, TimeoutError) as error:
-        print(f"gh: {error or 'GitHub fetch timed out'}", file=sys.stderr)
+    except (DBusError, OSError, TimeoutError):
+        print("gh: host request failed", file=sys.stderr)
         return 1
 
 

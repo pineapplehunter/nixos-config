@@ -1,8 +1,11 @@
-"""Run only pi-web-access's allowlisted GitHub reads on the host."""
+"""Broker pi-web-access reads and a narrow GitHub Actions CLI on the host."""
 
 import argparse
 import asyncio
+import os
+import re
 import subprocess
+import tempfile
 
 from dbus_next import NameFlag, RequestNameReply
 from dbus_next.aio import MessageBus
@@ -10,6 +13,7 @@ from dbus_next.service import ServiceInterface, method
 
 BUS_NAME = "io.github.pineapplehunter.GitHubFetch1"
 OBJECT_PATH = "/io/github/pineapplehunter/GitHubFetch1"
+MAX_STREAM_BYTES = 8 * 1024 * 1024
 VIEW_FIELDS = {
     "pr": (
         (
@@ -39,7 +43,7 @@ VIEW_FIELDS = {
 }
 
 
-def allowed(args):
+def allowed(args: list[str]) -> bool:
     if len(args) == 7:
         kind, view, number, repo_flag, repo, json_flag, fields = args
         return (
@@ -88,41 +92,102 @@ def allowed(args):
     return False
 
 
-def run(gh, args):
-    result = subprocess.run(
-        [gh, *args],
-        shell=False,
-        check=False,
-        cwd="/",
-        stdin=subprocess.DEVNULL,
-        capture_output=True,
-        timeout=15,
+def run(gh: str, args: list[str]) -> tuple[int, bytes, bytes]:
+    env = {**os.environ, "GH_PROMPT_DISABLED": "1"}
+    for key in ("GH_DEBUG", "DEBUG"):
+        env.pop(key, None)
+
+    with (
+        tempfile.TemporaryFile() as output,
+        tempfile.TemporaryFile() as errors,
+    ):
+        result = subprocess.run(
+            [gh, *args],
+            shell=False,
+            check=False,
+            cwd="/",
+            stdin=subprocess.DEVNULL,
+            stdout=output,
+            stderr=errors,
+            env=env,
+            timeout=15,
+        )
+        status = result.returncode
+        errors.seek(0)
+        stderr = errors.read(MAX_STREAM_BYTES + 1)
+        if len(stderr) > MAX_STREAM_BYTES:
+            stderr = stderr[:MAX_STREAM_BYTES] + b"\ngh: stderr truncated\n"
+
+        if status:
+            return status, b"", stderr
+        output.seek(0)
+        stdout = output.read(MAX_STREAM_BYTES + 1)
+        if len(stdout) > MAX_STREAM_BYTES:
+            return 1, b"", b"gh: output too large\n" + stderr
+        return 0, stdout, stderr
+
+
+def valid_repo(repo: str) -> bool:
+    owner, _, name = repo.partition("/")
+    return (
+        len(owner) <= 39
+        and len(name) <= 100
+        and re.fullmatch(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*", owner) is not None
+        and re.fullmatch(r"\.?[A-Za-z0-9_][A-Za-z0-9._-]*", name) is not None
+        and not name.lower().endswith(".git")
     )
-    if not result.returncode:
-        return [0, result.stdout, b""]
-    # Keep host diagnostics private, but preserve the extension's retry signal.
-    error = result.stderr.lower()
-    if b"unknown field" in error or b"unknown json field" in error:
-        return [result.returncode, b"", b"gh: unknown JSON field\n"]
-    return [result.returncode, b"", b"gh: host request failed\n"]
+
+
+def valid_selector(selector: str) -> bool:
+    # Reject flags and API path syntax; leave selector validation to gh.
+    return (
+        not selector.startswith("-")
+        and selector not in ("", ".", "..")
+        and not any(char in selector for char in "/\\%?#")
+    )
+
+
+def actions_args(args: list[str]) -> list[str] | None:
+    match args:
+        case ["run" | "workflow", "list", "--repo", repo]:
+            repo_index = 3
+        case ["run", "view", selector, "--repo", repo, *flags] if (
+            valid_selector(selector)
+            and flags in ([], ["--log"], ["--log-failed"])
+        ):
+            repo_index = 4
+        case ["workflow", "run", selector, "--repo", repo] if (
+            valid_selector(selector)
+        ):
+            repo_index = 4
+        case _:
+            return None
+    if not valid_repo(repo):
+        return None
+    command = list(args)
+    command[repo_index] = f"github.com/{repo}"
+    return command
 
 
 class GitHubFetch(ServiceInterface):
-    def __init__(self, gh):
+    def __init__(self, gh: str) -> None:
         super().__init__(BUS_NAME)
         self.gh = gh
 
+    # dbus-next uses D-Bus signatures as annotations here.
     @method()
     async def Run(self, args: "as") -> "iayay":  # noqa: F722, F821
-        if not allowed(args):
+        command = args if allowed(args) else actions_args(args)
+        if command is None:
             return [1, b"", b"gh: unsupported invocation\n"]
         try:
-            return await asyncio.to_thread(run, self.gh, args)
+            reply = await asyncio.to_thread(run, self.gh, command)
+            return list(reply)
         except (OSError, subprocess.TimeoutExpired):
             return [1, b"", b"gh: GitHub fetch failed on the host\n"]
 
 
-async def serve(gh):
+async def serve(gh: str) -> None:
     connection = await MessageBus().connect()
     connection.export(OBJECT_PATH, GitHubFetch(gh))
     ownership = await connection.request_name(
