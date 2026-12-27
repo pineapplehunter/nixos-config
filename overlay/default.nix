@@ -23,6 +23,7 @@ in
     ./super-productivity.nix
     ./tuned.nix
     ./wasmtime.nix
+    ./zig.nix
   ];
 
   perSystem =
@@ -53,6 +54,7 @@ in
       overlays.super-productivity
       overlays.tuned
       overlays.wasmtime
+      overlays.zig
       overlays.custom-packages
     ];
 
