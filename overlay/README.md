@@ -25,4 +25,4 @@ overlays may be enabled only by the relevant machine configuration.
 
 ## Last checked
 
-All overlays were last checked together on 2026-12-27.
+All overlays were last checked together on 2027-01-02.
