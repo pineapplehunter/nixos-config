@@ -2,7 +2,7 @@
   flake.homeModules.packages-minimal =
     { pkgs, lib, ... }:
     let
-      inherit (pkgs.stdenv.hostPlatform) isDarwin isLinux;
+      inherit (pkgs.stdenv.hostPlatform) isDarwin;
     in
     {
       config.home.packages =
@@ -13,8 +13,10 @@
           ffmpegthumbnailer
           file
           helix
+          herdr
           htop
           jq
+          ncdu
           nix-output-monitor
           nix-search-cli
           nix-tree
@@ -22,11 +24,6 @@
           npins
           ripgrep
         ]
-        ++ lib.optionals isDarwin [ pkgs.iterm2 ]
-        # Temporarily avoid building Zig on memory-limited Darwin CI runners.
-        ++ lib.optionals isLinux [
-          herdr
-          ncdu
-        ];
+        ++ lib.optionals isDarwin [ pkgs.iterm2 ];
     };
 }
