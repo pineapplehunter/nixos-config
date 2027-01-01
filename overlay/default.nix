@@ -18,13 +18,10 @@ in
     ./niks3.nix
     ./nixgl.nix
     ./eza.nix
-    ./python314-doc.nix
     ./rich.nix
     ./snapper-gui.nix
     ./super-productivity.nix
     ./tuned.nix
-    ./wasmtime.nix
-    ./zig.nix
   ];
 
   perSystem =
@@ -50,13 +47,10 @@ in
       overlays.niks3
       overlays.nixgl
       overlays.eza
-      overlays.python314-doc
       overlays.rich
       overlays.snapper-gui
       overlays.super-productivity
       overlays.tuned
-      overlays.wasmtime
-      overlays.zig
       overlays.custom-packages
     ];
 
